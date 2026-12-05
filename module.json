@@ -1,0 +1,46 @@
+{
+  "id": "native-flow",
+  "title": "Native Flow — самостоятельное ядро",
+  "description": "Собственный движок боя и панель на родных данных dnd5e. Без встроенных модулей автоматизации.",
+  "version": "0.8.0-alpha.22",
+  "authors": [
+    {
+      "name": "Native Flow"
+    }
+  ],
+  "compatibility": {
+    "minimum": "14.369",
+    "verified": "14.369",
+    "maximum": "14.369"
+  },
+  "relationships": {
+    "systems": [
+      {
+        "id": "dnd5e",
+        "type": "system",
+        "compatibility": {
+          "minimum": "6.0.6",
+          "verified": "6.0.6",
+          "maximum": "6.0.6"
+        }
+      }
+    ]
+  },
+  "socket": true,
+  "esmodules": [
+    "scripts/main.mjs"
+  ],
+  "styles": [
+    "styles/native-flow.css",
+    "styles/core.css"
+  ],
+  "license": "LICENSE",
+  "documentTypes": {
+    "ChatMessage": {
+      "damage": {}
+    }
+  },
+  "url": "https://github.com/Geraclown/native-flow",
+  "manifest": "https://raw.githubusercontent.com/Geraclown/native-flow/main/module.json",
+  "download": "https://github.com/Geraclown/native-flow/releases/download/v0.8.0-alpha.22/native-flow.zip"
+}
