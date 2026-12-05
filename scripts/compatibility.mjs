@@ -37,6 +37,10 @@ export function laaruIdentity(item){
 }
 export const mechanicIdentifier=item=>laaruIdentity(item)?.mechanic??item?.system?.identifier??'';
 
+function divineSmiteSlotCost(){
+ return {spellSlot:false,scaling:{allowed:true,max:'8'},targets:[{type:'spellSlots',target:'1',value:'1',scaling:{mode:'level',formula:'1'}}]};
+}
+
 function adaptRageActions(source){
  if(mechanicIdentifier(source)!=='rage')return;
  const legacy=source.system.source?.rules==='2014',variant=legacy?'end-rage':'extend-rage',id=legacy?'nfRageEnd0000000':'nfRageExtend0000';
@@ -128,7 +132,7 @@ function adaptLaaru(source){
   const other=foundry.utils.deepClone(first);other._id='nf2014wind000000';other.name='Шаг ветра · Отход';other.flags[ID].variant='disengage';activities[other._id]=other;
  }
  if(id==='divine-smite'&&first){
-  first.consumption={spellSlot:false,scaling:{allowed:true,max:'8'},targets:[{type:'spellSlots',target:'1',value:'1',scaling:{mode:'level',formula:'1'}}]};
+  first.consumption=divineSmiteSlotCost();
   first.damage={critical:{allow:true},parts:[{number:2,denomination:8,types:['radiant'],scaling:{mode:'whole',number:1}}]};
   // The secondary undead/fiend die is resolved once against the struck target.
   for(const key of Object.keys(activities))if(key!==first._id)delete activities[key];
@@ -206,6 +210,12 @@ export function registerCompatibility(){
   const ItemClass=CONFIG.Item.documentClass,original=ItemClass.migrateData;
   ItemClass.migrateData=function(source){
    adaptEffects(source);
+   // The 5.3 SRD feat defines damage but omits the slot cost.
+   if(source.type==='feat' && source.system?.identifier==='divine-smite' && source.system.source?.rules==='2014'
+     && (source._stats?.compendiumSource==='Compendium.dnd5e.classfeatures.Item.ySMPQ6zNSlvkrl2f' || source._id==='ySMPQ6zNSlvkrl2f')){
+    const strike=source.system.activities?.dnd5eactivity000;
+    if(strike?.type==='damage' && !strike.consumption?.targets?.length)strike.consumption=divineSmiteSlotCost();
+   }
    // The 2024 lightning launcher is a ranged built-in weapon, not a thrown
    // consumable. The imported flags otherwise delete its quantity on a shot.
    if(source.system?.identifier==='infiltrator'&&source.system.source?.rules==='2024'&&source.system.source.book==='EFotA'&&source.system.type?.value==='simpleR')source.system.properties=(source.system.properties??[]).filter(p=>!['thr','rch'].includes(p));
