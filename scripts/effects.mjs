@@ -17,7 +17,7 @@ import {spellEffectOrigin,profile,identifier,activityProfile,edition} from './li
 import {actors,incapacitated,combatFor,onTurn,clone,deleteEffects,updateEffects,isRestoring} from './state.mjs';
 import {distanceAt,convertRange} from './opportunity.mjs';
 import {rollRulePath,areaContains} from './conditions.mjs';
-import {normalizeLegacyTraitChange} from './compatibility.mjs';
+import {normalizeLegacyTraitChange,applicationChanges} from './compatibility.mjs';
 export const change=(key,value,type='add')=>({_id:foundry.utils.randomID(),key,value:String(value),type});
 export function durationSeconds(duration){
  const units={second:1,seconds:1,round:6,rounds:6,minute:60,minutes:60,hour:3600,hours:3600,day:86400,days:86400};
@@ -37,14 +37,16 @@ export function normalize(changes=[]){
  return changes.flatMap(original=>{
   const c=normalizeLegacyTraitChange(original);
   if(c.key.startsWith('flags.midi-qol.')){const path=c.key.slice('flags.midi-qol.'.length);return rollRulePath(path)?[{...c,key:`flags.${ID}.rollRules.${path}`}]:[];}
-  const aliases={'system.bonuses.abilities.save':'system.rolls.ability.save.bonus','system.bonuses.All-Attacks':'system.rolls.attack.bonus','system.attributes.ac.calc':'system.attributes.ac.calcs'};
-  if(aliases[c.key])return [{...c,key:aliases[c.key],...(c.key.endsWith('.calc')?{type:'add'}:{})}];
-  const m=c.key.match(/^system\.bonuses\.(mwak|rwak|msak|rsak)\.(attack|damage)$/);
-  return [{...c,key:m?`system.rolls.${m[2]}.${m[1]}.bonus`:c.key}];
+  const all=c.key.match(/^system\.rolls\.(attack|damage)\.bonus$/);
+  if(all||c.key==='system.bonuses.All-Attacks')return ['mwak','rwak','msak','rsak'].map(kind=>({...c,_id:foundry.utils.randomID(),key:`system.bonuses.${kind}.${all?.[1]??'attack'}`}));
+  const kind=c.key.match(/^system\.rolls\.(attack|damage)\.(mwak|rwak|msak|rsak)\.bonus$/);
+  if(kind)return [{...c,key:`system.bonuses.${kind[2]}.${kind[1]}`}];
+  const target={'system.rolls.ability.save.bonus':'system.bonuses.abilities.save','system.attributes.concentration.roll.bonus':'system.attributes.concentration.bonuses.save','system.attributes.ac.calcs':'system.attributes.ac.calc'}[c.key];
+  return [{...c,key:target??c.key,...(target==='system.attributes.ac.calc'?{type:'override'}:{})}];
  });
 }
 export async function applyEffects(a,tx,targets,{extra,concentration,saved=false}={}){
- const p=activityProfile(a),recipe=saved?{}:{...p.effect,...extra},native=extra?.featureSource?[]:(await Promise.all((a.applicableEffects??[]).filter(e=>!saved||e.onSave).map(e=>e.getEffect()))).filter(e=>e&&!e.getFlag(ID,'foreignAura'));
+ const p=activityProfile(a),recipe=saved?{}:{...p.effect,...extra},native=extra?.featureSource?[]:(a.applicableEffects??[]).filter(e=>!saved||e.onSave).map(e=>e.effect).filter(e=>e&&!e.getFlag(ID,'foreignAura'));
  bardicRecipe(a,recipe);
   if(p.steedGlare)recipe.expiryActor=a.actor.getFlag(ID,'steed')?.owner;
  const effectSource=extra?.featureSource&&fromUuidSync(extra.featureSource,{strict:false})||a.item;
@@ -53,7 +55,7 @@ export async function applyEffects(a,tx,targets,{extra,concentration,saved=false
  if(recipe.periodic){recipe.periodic={...recipe.periodic,dc:recipe.periodic.dc??a.save?.dc.value??a.item.system.activities.contents.find(x=>x.type==='save')?.save.dc.value??a.actor.system.attributes.spell.dc};if(recipe.periodic.formula)recipe.periodic.formula=CONFIG.Dice.BasicRoll.replaceFormulaData(recipe.periodic.formula,a.getRollData(),{missing:0});}
  if(recipe.breakAction)recipe.breakAction={...recipe.breakAction,dc:recipe.breakAction.dc??a.save?.dc.value??a.item.system.activities.contents.find(x=>x.type==='save')?.save.dc.value??a.actor.system.attributes.spell.dc};
  const ownsNumeric=recipe.replaceNative||recipe.acBonus||recipe.acFormula||recipe.bonuses||recipe.rider||recipe.rage||recipe.absorb||recipe.hpBonus;
- const templates=ownsNumeric||!native.length&&Object.keys(recipe).length?[{name:effectSource.name,img:effectSource.img,type:'base',system:{changes:[]},statuses:[]}]:native.map(e=>({...e.toObject(),...a.getAppliedEffectChanges(e,{target:targets[0]})}));
+ const templates=ownsNumeric||!native.length&&Object.keys(recipe).length?[{name:effectSource.name,img:effectSource.img,type:'base',system:{changes:[]},statuses:[]}]:native.map(e=>e.toObject());
  const results=[];
  for(const actor of new Map(targets.map(t=>[t.uuid,t])).values()){
   if(recipe.rage&&actor.concentration?.effects.size)await actor.endConcentration();
@@ -62,7 +64,7 @@ export async function applyEffects(a,tx,targets,{extra,concentration,saved=false
    const data=clone(templates[i]);delete data._id;delete data._stats;
    if(recipe.status)data.statuses=[...new Set([...(data.statuses??[]),recipe.status])];
    await guardInfusionStatuses(tx,actor,data);
-   data.system??={};data.system.changes=normalize(data.system.changes);
+   data.system??={};data.system.changes??=[];
    if(recipe.outlined)data.system.changes=data.system.changes.filter(c=>!(c.key==='system.traits.ci.value'&&c.value==='invisible'));
    if(recipe.blur)data.system.changes=data.system.changes.filter(c=>c.key!==`flags.${ID}.rollRules.grants.disadvantage.attack.all`);
    if(recipe.hpBonusValue)data.system.changes.push(change('system.attributes.hp.tempmax',recipe.hpBonusValue));
@@ -87,7 +89,7 @@ export async function applyEffects(a,tx,targets,{extra,concentration,saved=false
    if(recipe.hover)data.system.changes.push(change('system.attributes.movement.hover',true,'override'));
    for(const [kind,value] of Object.entries(recipe.movement??{}))data.system.changes.push(change(`system.attributes.movement.${kind}`,value,'override'));
    if(recipe.coverHalf)data.statuses=[...new Set([...(data.statuses??[]),'coverHalf'])];
-   data.system.changes=await ActiveEffect.implementation.forApplication(data.system.changes,a,actor);
+   data.system.changes=applicationChanges(normalize(data.system.changes),a,actor);
    data.system.origin={activity:a.uuid,effect:concentration?.uuid,message:tx?.message?.uuid};
    data.origin=effectSource.uuid;data.disabled=false;data.transfer=false;data.start=ActiveEffect.implementation.getEffectStart();
    data.duration=recipe.grapple?{value:null,units:'',expiry:null}:recipe.expiry&&combatFor(a.actor)?{value:null,units:'rounds',expiry:recipe.expiry}:a.duration?.getEffectData?.()??data.duration??{};
@@ -360,7 +362,7 @@ async function doSyncAuras(){
    for(const effect of actor.effects.filter(e=>e.getFlag(ID,'aura'))){const f=effect.getFlag(ID,'aura'),wanted=desired.get(`${actor.uuid}:${f.id}`);if(!wanted||wanted.value!==f.value||wanted.source!==f.source||wanted.aura.coverHalf&&!effect.statuses.has('coverHalf'))await deleteEffects(actor,[effect.id]);}
    for(const want of [...desired.values()].filter(w=>w.actor===actor)){
     if(actor.effects.some(e=>e.getFlag(ID,'aura')?.id===want.id))continue;
-    const changes=want.aura.coverHalf||want.aura.spellDamageResistance?[]:want.aura.saveAbility?[change('system.rolls.ability.save.bonus',want.value)]:want.aura.resistances?want.aura.resistances.map(t=>change('system.traits.dr.value',t)):[change('system.traits.ci.value',want.aura.immune)];
+    const changes=want.aura.coverHalf||want.aura.spellDamageResistance?[]:want.aura.saveAbility?[change('system.bonuses.abilities.save',want.value)]:want.aura.resistances?want.aura.resistances.map(t=>change('system.traits.dr.value',t)):[change('system.traits.ci.value',want.aura.immune)];
     await actor.createEmbeddedDocuments('ActiveEffect',[{name:fromUuidSync(want.source).name,type:'base',img:fromUuidSync(want.source).img,transfer:false,statuses:want.aura.coverHalf?['coverHalf']:[],system:{changes},flags:{[ID]:{aura:{id:want.id,value:want.value,source:want.source,spellDamageResistance:!!want.aura.spellDamageResistance}}}}]);
    }
    // Preserve the condition record while it is suppressed; restore on leaving the aura.

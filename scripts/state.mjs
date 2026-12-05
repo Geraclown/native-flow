@@ -76,7 +76,10 @@ export function registerNativeRestorationGuards(){
  // does not await it, and _onUpdateExhaustion drops _applyDelta's promise.
  const attributes=dnd5e.dataModels.actor.AttributesFields,updateHP=attributes.onUpdateHP;
  attributes.onUpdateHP=function(...args){return trackNativeStatus(this.parent,updateHP.apply(this,args));};
- const conditions=dnd5e.dataModels.activeEffect.ConditionData,applyDelta=conditions._applyDelta;
+ const conditions=dnd5e.dataModels.activeEffect.ConditionData;
+ // dnd5e 5.x applies conditions through its Actor/ActiveEffect documents.
+ if(!conditions)return;
+ const applyDelta=conditions._applyDelta;
  conditions._applyDelta=function(status,actor,...args){return trackNativeStatus(actor,applyDelta.call(this,status,actor,...args));};
  // dnd5e 6.0.6 uses the undefined `Infinite` fallback when a condition is
  // updated without increase/decrease metadata (including exact undo).

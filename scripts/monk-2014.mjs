@@ -75,9 +75,9 @@ export function perfectSelfPool(actor){
 let registered=false;
 export function registerMonkPassives(){
  if(registered)return;registered=true;
- const proto=CONFIG.ActiveEffect.dataModels.base.prototype;let cursor=proto,descriptor;
+ const proto=CONFIG.ActiveEffect.documentClass.prototype;let cursor=proto,descriptor;
  while(cursor&&!descriptor){descriptor=Object.getOwnPropertyDescriptor(cursor,'isSuppressed');cursor=Object.getPrototypeOf(cursor);}
  if(!descriptor?.get)throw Error('Native ActiveEffect suppression getter unavailable');
  const original=descriptor.get;
- Object.defineProperty(proto,'isSuppressed',{configurable:true,get(){return monkPassiveSuppressed(this.parent)||original.call(this);}});
+ Object.defineProperty(proto,'isSuppressed',{configurable:true,get(){return monkPassiveSuppressed(this)||original.call(this);}});
 }

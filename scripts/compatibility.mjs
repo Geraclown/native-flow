@@ -388,3 +388,12 @@ function repairElementalEnvironmentDescription(source){
 }
 
 import {adaptWarlockData,adaptWarlockGrantedSpell,registerWarlockPrerequisites} from './warlock-data.mjs';
+// Preserve an effect's choice of roll-data owner on dnd5e 5.
+export function applicationChanges(changes,source,target){
+ const result=foundry.utils.deepClone(changes??[]);
+ for(const change of result){
+  const owner=change.replacement==='origin'?source:change.replacement==='target'?target:null;
+  if(owner&&typeof change.value==='string')change.value=Roll.replaceFormulaData(change.value,owner.getRollData());
+ }
+ return result;
+}

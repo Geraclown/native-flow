@@ -6,7 +6,7 @@ import {ID} from './rules.mjs';
 import {isSpellStoring,storedScope,storingTargetError,prepareStoredSpell,applyStoredSpell} from './spell-storing.mjs';
 import {activityProfile,spellEffectOrigin} from './library.mjs';
 import {actors,combatFor,isRestoring} from './state.mjs';
-import {laaruIdentity,mechanicIdentifier,canonicalUuid} from './compatibility.mjs';
+import {laaruIdentity,mechanicIdentifier,canonicalUuid,applicationChanges} from './compatibility.mjs';
 import {artificerInfusions} from './artificer-data.mjs';
 import {isGM} from './transport.mjs';
 
@@ -168,10 +168,10 @@ export async function reconcileInfusions(){
    const mechanic=infusionRule(source).mechanic;
    if(['enhanced-defense','enhanced-weapon','enhanced-arcane-focus'].includes(mechanic)&&record.level!==infusionLevel(owner)){
     const level=infusionLevel(owner),activity=source.system.activities.find(a=>a.type==='enchant'),profile=nativeProfile(activity)[0],template=source.effects.get(profile?._id);
-    if(template){const changes=await ActiveEffect.implementation.forApplication(template.system.changes,activity,effect.parent);await effect.update({'system.changes':changes,[`flags.${ID}.infusion.level`]:level,'system.origin.profile':profile._id,'flags.dnd5e.enchantmentProfile':profile._id});
+    if(template){const changes=applicationChanges(template.system.changes,activity,effect.parent);await effect.update({'system.changes':changes,[`flags.${ID}.infusion.level`]:level,'system.origin.profile':profile._id,'flags.dnd5e.enchantmentProfile':profile._id});
      if(mechanic==='enhanced-arcane-focus'){
       const rider=source.effects.get([...profile.riders.effect][0]);
-      if(rider)for(const child of effect.parent.effects.filter(e=>e.getFlag('dnd5e','dependentOn')===effect.id&&e.type==='base'))await child.update({'system.changes':await ActiveEffect.implementation.forApplication(rider.system.changes,activity,effect.parent),transfer:true});
+      if(rider)for(const child of effect.parent.effects.filter(e=>e.getFlag('dnd5e','dependentOn')===effect.id&&e.type==='base'))await child.update({'system.changes':applicationChanges(rider.system.changes,activity,effect.parent),transfer:true});
      }
     }
    }

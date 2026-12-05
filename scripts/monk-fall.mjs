@@ -6,7 +6,7 @@ import {rpc,gm} from './transport.mjs';
 export const slowFallFeature=actor=>monkFeature(actor,'slow-fall');
 export const slowFallReduction=actor=>slowFallFeature(actor)?5*monkLevel(actor):0;
 export function nativeFallSurface(token){
- const surface=token?._findSupportingSurface();return surface&&surface.elevation<token.elevation?surface:null;
+ const surface=token?._findSupportingSurface?.();return surface&&surface.elevation<token.elevation?surface:null;
 }
 export function fallActivity(actor){
  const id='nfNativeFall0000',item=new CONFIG.Item.documentClass({_id:id,name:'Падение',type:'feat',img:actor.img,system:{identifier:'native-fall',source:{rules:actor.system.source?.rules??'2014'},activities:{[id]:{_id:id,type:'damage',activation:{type:'special',value:0},range:{units:'self'},target:{affects:{type:'self'}},consumption:{targets:[],spellSlot:false},damage:{parts:[]}}}},flags:{[ID]:{mechanics:{nativeFall:true}}}},{parent:actor});
@@ -37,7 +37,7 @@ export function registerNativeFalls({isExecuting}){
  if(registered)return;registered=true;
  const install=()=>{
  const proto=CONFIG.Token.documentClass.prototype,nativeMove=proto.move;nativePlummet=proto.plummet;
- if(typeof nativePlummet!=='function')throw Error('dnd5e не зарегистрировал штатное падение.');
+ if(typeof nativePlummet!=='function')return;
  proto.plummet=async function(){
   if(isRestoring())return nativePlummet.call(this);
   if(!this.actor?.statuses.has('falling')||!this.actor.isOwner)return;
