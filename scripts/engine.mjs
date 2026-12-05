@@ -265,6 +265,10 @@ export async function movementReactionAvailable(activity){await repairActorResou
 const damageParts=rolls=>dnd5e.dice.aggregateDamageRolls(rolls.map(r=>Roll.fromData(r.data)),{respectProperties:true}).map(normalizeRoll);
 const onceKey=tx=>game.combat?.started?turn().split(':').slice(0,3).join(':'):tx.id;
 export const conflicts=()=>['midi-qol','dae','cat','chris-premades'].filter(id=>game.modules.get(id)?.active);
+export function conflictWarning(){
+ const names=conflicts().map(id=>game.modules.get(id).title||id);
+ return names.length ? `Для автоматизации Native Flow отключите ${names.join(', ')}.` : '';
+}
 
 export async function useActivity(uuid,options={}){
  let a=fromUuidSync(uuid);if(!a?.actor?.isOwner)throw new Error('Нет доступа к способности.');
@@ -302,7 +306,8 @@ export async function useActivity(uuid,options={}){
  }
  const resources=await repairActorResources(a.actor);
  if(resources.unresolved.some(r=>r.itemId===a.item.id))throw new Error(`В «${a.item.name}» не найдена ссылка на расходуемый ресурс.`);
- if(conflicts().length)throw new Error('В этом мире одновременно включён другой движок автоматизации.');
+ const warning=conflictWarning();
+ if(warning)throw new Error(warning);
  if(inFlight.has(a.actor.uuid)||isPicking())throw new Error('Сначала завершите предыдущее действие.');
  inFlight.add(a.actor.uuid);
  try{

@@ -160,7 +160,7 @@ Hooks.once('ready',async()=>{
  registerBattleSmith({enqueue,isGM});registerBeastMaster({enqueue,isGM});registerAnimal({enqueue,isGM});
  renderPanel();renderCombat();Hooks.callAll('nativeFlowReady',game.modules.get(ID).api);
 });
-for(const hook of ['canvasReady','controlToken','targetToken','updateActor','updateItem','createItem','deleteItem','updateCombat','deleteCombat','nativeFlowUpdated'])Hooks.on(hook,()=>{if(game.ready){renderPanel();renderCombat();}});
+for(const hook of ['canvasReady','controlToken','targetToken','updateActor','updateItem','createItem','deleteItem','createCombat','updateCombat','deleteCombat','createCombatant','updateCombatant','deleteCombatant','nativeFlowUpdated'])Hooks.on(hook,()=>{if(game.ready){renderPanel();renderCombat();}});
 Hooks.on('dnd5e.preUseActivity',(a,usage,dialog)=>{
  if(!game.ready||usage.nativeFlowBypass)return;
  useActivity(a.uuid,{configure:dialog.configure,targeting:'pick',usageConfig:usage}).catch(e=>ui.notifications.warn(e.message));return false;

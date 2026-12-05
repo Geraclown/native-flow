@@ -142,7 +142,18 @@ export async function restore(snapshot){
  await syncManagedSummons({restore:true,restoreOwners:new Set(snapshot.map(s=>s.uuid))});
  await restoreCombatants(snapshot);
 }
-export function combatFor(actor){return game.combats.find(c=>c.started&&c.scene?.id===canvas.scene?.id&&c.combatants.some(t=>t.actor?.uuid===actor.uuid));}
+export function combatantOnScene(member,scene){
+ if(!scene||member.parent.scene&&member.parent.scene.id!==scene.id)return false;
+ if(member.sceneId)return member.sceneId===scene.id;
+ return !member.tokenId||member.token?.parent.id===scene.id;
+}
+export function combatFor(actor,token){
+ if(!actor)return;
+ const scene=token?.parent??canvas.scene;
+ const matches=c=>c?.started&&c.combatants.some(member=>combatantOnScene(member,scene)
+  &&member.actor?.uuid===actor.uuid&&(!token||!member.tokenId||member.tokenId===token.id));
+ return matches(game.combat)?game.combat:game.combats.find(matches);
+}
 export function companionOwner(actor){const source=actor?.flags.dnd5e?.summon?.origin&&fromUuidSync(actor.flags.dnd5e.summon.origin,{strict:false});return source?.system.identifier==='primal-companion'||beastMasterKind(source)==='primal'?source.actor:null;}
 export const onTurn=(actor,c=combatFor(actor))=>!c||c.combatant?.actor?.uuid===(mountedTurnOwner(actor)?.uuid??companionOwner(actor)?.uuid??actor.uuid);
 export const incapacitated=a=>!a||['incapacitated','stunned','unconscious','paralyzed','petrified','dead'].some(s=>a.statuses.has(s))||(a.system.attributes.hp.max>0&&a.system.attributes.hp.value<=0);
@@ -232,12 +243,12 @@ import {voluntaryDistance} from './rogue.mjs';
 /** The native initiative and mounted turn projection belong to the same Actor
  * snapshot. Do not capture the active turn or create/delete Combatants here. */
 function captureCombatants(actor){
- return game.combats.contents.flatMap(c=>c.scene?.id===canvas.scene?.id?c.combatants.filter(t=>t.actor?.uuid===actor.uuid).map(t=>({combat:c.id,id:t.id,initiative:t.initiative,mountedOwner:t.getFlag(ID,'mountedOwner')??null,companionOwner:t.getFlag(ID,'companionOwner')??null})):[]).sort((a,b)=>(a.combat+a.id).localeCompare(b.combat+b.id));
+ return game.combats.contents.flatMap(c=>c.combatants.filter(t=>combatantOnScene(t,canvas.scene)&&t.actor?.uuid===actor.uuid).map(t=>({combat:c.id,id:t.id,initiative:t.initiative,mountedOwner:t.getFlag(ID,'mountedOwner')??null,companionOwner:t.getFlag(ID,'companionOwner')??null}))).sort((a,b)=>(a.combat+a.id).localeCompare(b.combat+b.id));
 }
 async function restoreCombatants(snapshot){
  const changes=new Map();
  for(const entry of snapshot)for(const saved of entry.combatants??[]){
-  const combat=game.combats.get(saved.combat),current=combat?.combatants.get(saved.id);if(!current||current.actor?.uuid!==entry.uuid||combat.scene?.id!==canvas.scene?.id)continue;
+  const combat=game.combats.get(saved.combat),current=combat?.combatants.get(saved.id);if(!current||current.actor?.uuid!==entry.uuid||!combatantOnScene(current,canvas.scene))continue;
   const update={_id:current.id};if(current.initiative!==saved.initiative)update.initiative=saved.initiative;
   for(const key of ['mountedOwner','companionOwner'])if((current.getFlag(ID,key)??null)!==saved[key]){if(saved[key]===null)update[`flags.${ID}.-=${key}`]=null;else update[`flags.${ID}.${key}`]=saved[key];}
   if(Object.keys(update).length>1){if(!changes.has(combat))changes.set(combat,[]);changes.get(combat).push(update);}

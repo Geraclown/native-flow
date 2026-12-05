@@ -6,7 +6,7 @@ import {transaction,persist,encodeJournal,decodeJournal} from './interaction.mjs
 // One entry per drag. Native segments, carried riders and interrupting rolls
 // keep the parent drag ID even when Foundry animates or splits the route.
 const paths=new Map(),writes=new Map(),locked=new Set();
-const clock=t=>{const c=t?.actor&&combatFor(t.actor);return c&&c.scene?.id===t.parent.id?`${c.id}:${c.round}:${c.combatant?.id}`:null;};
+const clock=t=>{const c=t?.actor&&combatFor(t.actor,t);return c?`${c.id}:${c.round}:${c.combatant?.id}`:null;};
 const frame=t=>Object.fromEntries(['x','y','elevation','level','rotation','_movementHistory'].map(k=>[k,clone(t._source[k])]));
 const same=(a,b)=>a===undefined||b===undefined?a===b:fingerprint(a)===fingerprint(b);
 const voluntary=p=>!p.teleport&&!CONFIG.Token.movement.actions[p.action]?.teleport&&!['displace','fall','catForce'].includes(p.action);

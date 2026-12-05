@@ -1,7 +1,7 @@
 import {sleepingNearby} from './sleep.mjs';
 import { ID, support, escapeHTML as esc } from "./rules.mjs";
 import {armorerActivityVisible} from './armorer.mjs';
-import { useActivity, conflicts } from "./facade.mjs";
+import { useActivity, conflicts, conflictWarning } from "./facade.mjs";
 import { isPicking } from "./targeting.mjs";
 
 import {configureAutomation,automationProfile,inspectActor} from './facade.mjs';
@@ -622,7 +622,7 @@ export function renderPanel(){
   const visibleCommon=common.filter(entry=>editing||!hidden.has(entry.key)).sort((a,b)=>(order.get(a.key)??Infinity)-(order.get(b.key)??Infinity));
   const groups=[...new Set([...all.map(a=>actionCost(a)),...visibleCommon.map(entry=>entry.cost)])];if(group!=="all"&&!groups.includes(group))group="all";
   const activities=all.filter(a=>(group==="all"||actionCost(a)===group)&&label(a).toLocaleLowerCase().includes(search.toLocaleLowerCase())&&(!p.hideUnavailable||usable(actor,a)));
-  const hp=actor.system.attributes.hp,pending=awaitingAction(actor),conflict=conflicts().length;
+  const hp=actor.system.attributes.hp,pending=awaitingAction(actor),conflict=conflictWarning();
   const recordedActivity=capture&&all.find(a=>activityKey(a)===capture);
   const recording = recordedActivity?label(recordedActivity):common.find(entry=>entry.key===capture)?.name;
   if (!recording) capture = null;
@@ -659,7 +659,7 @@ export function renderPanel(){
     ${renderLibrary(actor, all, activities, layout, pending, conflict, p.locked)}
     ${editing ? `<div class="nf-edit-hint" role="status"><span>${editStatus ? esc(editStatus) : recording ? `<strong>${esc(recording)}</strong> · Нажмите букву или цифру, можно с Shift. Delete снимает привязку, Esc отменяет.` : "Перетащите для перестановки, вынесите за край для скрытия. Щелчок назначает клавишу. Нижние кнопки можно вернуть галочкой, остальные — из листа."}</span><span class="nf-removal-hint">Отпустите, чтобы убрать с панели.</span></div>` : ""}
     ${commonBar(actor,actions,layout,pending)}
-    ${conflict || pending ? `<footer class="nf-footer">${conflict ? "Отключите Midi-QOL для автоматизации" : isPicking() ? "Выберите цель на карте · Esc — отменить" : "Выполняется действие…"}</footer>` : ""}${p.locked ? "" : frameHandles()}`}`;
+    ${conflict || pending ? `<footer class="nf-footer">${conflict ? esc(conflict) : isPicking() ? "Выберите цель на карте · Esc — отменить" : "Выполняется действие…"}</footer>` : ""}${p.locked ? "" : frameHandles()}`}`;
   bindCommon(actor,common);
   root.querySelector('[data-coverage]')?.addEventListener('click',()=>inspectActor(actor));
   bindGeometry(actor); bindSectionOrder(actor);

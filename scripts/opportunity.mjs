@@ -8,6 +8,7 @@ import {beginSurfacePath,endSurfacePath} from './monk-movement.mjs';
 import {managedJumpRules,rogueJumpAllowed} from './rogue.mjs';
 import {ID,escapeHTML} from './rules.mjs';
 import {mechanicIdentifier} from './compatibility.mjs';
+import {combatantOnScene} from './state.mjs';
 let runtime,queue=Promise.resolve();
 const requests=new Map(),moving=new Set(),processing=new Set(),mountedAttempts=new Map();
 const channel=`module.${ID}`;
@@ -18,7 +19,7 @@ const samePosition=(a,b)=>['x','y','elevation'].every(k=>Math.abs((a[k]??0)-(b[k
 const turnKey=()=>`${game.combat?.id}:${game.combat?.round}:${game.combat?.turn}`;
 const activeGM=()=>game.users.activeGM;
 const isGM=()=>game.user.id===activeGM()?.id;
-const inCombat=token=>game.combat?.started&&game.combat.scene?.id===token.parent.id&&game.combat.combatants.some(c=>c.tokenId===token.id);
+const inCombat=token=>game.combat?.started&&game.combat.combatants.some(c=>c.tokenId===token.id&&combatantOnScene(c,token.parent));
 const noOpportunity=actor=>actor.statuses.has('disengage')||actor.effects.some(e=>e.active&&
   (e.getFlag(ID,'commonAction')==='disengage'||e.getFlag(ID,'opportunity.prevent')===true));
 const involuntary=point=>point.teleport||['displace','catForce','fall'].includes(point.action)||CONFIG.Token.movement.actions[point.action]?.teleport;
