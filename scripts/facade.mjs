@@ -11,7 +11,7 @@ import {finishWandCharges} from './wands.mjs';
 import {profile,coverage,primaryActivity,projectileCount,actionCost} from './library.mjs';
 import {capture,restore,turn,canSpend,spend,economy,remainingMovement,combatFor,speed,companionOwner,tracksCost} from './state.mjs';
 import {rpc,gm,handle} from './transport.mjs';
-import {createCard,persist,interrupt,choose,roll} from './interaction.mjs';
+import {createCard,persist,interrupt,manualRollOptions,choose,roll} from './interaction.mjs';
 import {activeAreas,redirectWind,syncAreas} from './areas.mjs';
 import {pickTargets} from './targeting.mjs';
 export {useActivity,conflicts,conflictWarning,coverage,primaryActivity,projectileCount,actionCost,canSpend,economy,remainingMovement,combatFor};
@@ -62,7 +62,7 @@ export function registerCommonActions(){handle('common',(data,user)=>enqueue(asy
  if(!['prone','mount'].includes(data.kind)&&!canSpend(actor,cost,commonBudget(data.kind)))throw new Error('Нет доступного действия.');
  if(['hide','search','help','mount'].includes(data.kind))for(const t of canvas.scene.tokens)if(t.actor&&!scope.includes(t.actor.uuid))scope.push(t.actor.uuid);
  for(const uuid of expandMountedScope(scope))if(!scope.includes(uuid))scope.push(uuid);
- const tx=await createCard({id:foundry.utils.randomID(),actor:actor.uuid,name,img:actor.img,status:'running',common:data.kind,hide:data.hide,decisions:data.decisions,scope,before:capture(scope),turn:turn(),manual:game.settings.get(ID,'manualRolls'),rolls:{},results:[],choices:{},requests:[]});
+ const tx=await createCard({id:foundry.utils.randomID(),actor:actor.uuid,name,img:actor.img,status:'running',common:data.kind,hide:data.hide,decisions:data.decisions,scope,before:capture(scope),turn:turn(),...manualRollOptions(),rolls:{},results:[],choices:{},requests:[]});
  try{
  if(data.kind==='mount'){await performMount(tx,actor,{choose,move:moveThroughAreas},data);tx.turn=turn();}
  else if(data.kind==='prone'){

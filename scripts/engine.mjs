@@ -63,12 +63,12 @@ import {profile,eventProfile,activityProfile,identifier,primaryActivity,projecti
 import {applyEffects,recipes,reconcileEffects,syncAuras,durationSeconds,hasActiveSource,activeRage,rageAllowsCasting,validateRageAction,rageAction,maintainRage,applyBanishment} from './effects.mjs';
 import {pushAway,pullToward,validateTeleportPoint} from './movement.mjs';
 import {areaRule,areaOptions,validateAreaOptions,createArea,activeAreas,areaScope,syncAreas,areaContainsToken,movementAreaEvents,appearanceAreaEvents,turnAreaEvents,acceptAreaEvent,windPushSource} from './areas.mjs';
-import {createCard,persist,interrupt,roll,choose,bindInteraction,transaction} from './interaction.mjs';
+import {createCard,persist,interrupt,manualRollOptions,roll,choose,bindInteraction,transaction} from './interaction.mjs';
 import {prepareUsage,pickTargets,isPicking,pickManeuverDestination} from './targeting.mjs';
 import {distanceAt,convertRange} from './opportunity.mjs';
 import {repairActorResources} from './resources.mjs';
 import {surgeFeature,recordWildCast,finishWildCasts,resolveWildSurge,applyWildOutcome,prepareWildSpell,validateWildCasting,wildTeleport,wildLevitate} from './wild-magic.mjs';
-import {validateWandUse,finishWandCharges,reconcileWandCaches} from './wands.mjs';
+import {validateWandUse,finishWandCharges,reconcileWandCaches,staffShieldAvailable,linkedSpell} from './wands.mjs';
 import {bindingActivity,bindingSaveContext,bindingEligible,bindingAdvantage} from './binding-wand.mjs';
 import {hasCunningStrike,prepareCunningStrike,resolveCunningStrike} from './cunning-strike.mjs';
 import {metamagicData,draftMetamagic,applyMetamagic,configureMetamagicTargets,payMetamagic,finishMetamagicConcentration,seekingSpell,empoweredSpell,metamagicSave,withMetamagicData,validateMetamagicCasting,recordMetamagicCast,invalidateMetamagicRoll} from './metamagic.mjs';
@@ -318,8 +318,7 @@ export async function useActivity(uuid,options={}){
  if(a.item.getFlag(ID,'dropped')&&!a.item.system.equipped)throw new Error('Оружие выбито. Сначала поднимите и экипируйте его в листе персонажа.');
  validateWandUse(a,options.usageConfig??{});
  if(a.type==='cast'){
-  let spell=a.cachedSpell;
-  if(!spell){const data=await a.getCachedSpellData();if(!data)throw new Error('Не найдено связанное заклинание магического предмета.');[spell]=await a.actor.createEmbeddedDocuments('Item',[data]);}
+  const spell=await linkedSpell(a);
   a=primaryActivity(spell)??spell.system.activities.contents[0];
  }
  if(a.type==='forward'){
@@ -371,7 +370,7 @@ export async function useActivity(uuid,options={}){
    else {selection=await pickTargets(prepared.activity,areaConfig);if(!selection)return {cancelled:true};targets=selection.tokens.map(t=>(t.document??t).uuid);}
   }
   if(!options.ready&&!targets.length&&prepared.activity.target.affects.type==='self')targets=[tokenOf(a.actor)?.uuid].filter(Boolean);
-  return await rpc(gm(),'use',{activity:a.uuid,ready:options.ready,readyRelease:options.readyRelease,readyHide:options.readyHide,targets,dispelTarget:options.dispelTarget,position,area:selection?.regionData??options.areaData,areaConfig,allocation:options.allocation??selection?.allocation,forms:options.formUuids,familiarTouch,opportunity:!!options.opportunity,mountedAttempt:options.mountedAttempt,summonConfig:options.summonConfig,usage:safe(prepared.usage),metamagic,manual:options.interactive??game.settings.get(ID,'manualRolls'),rollMode:options.rollMode??0,cost:options.activationOverride,decisions:options.decisions});
+  return await rpc(gm(),'use',{activity:a.uuid,ready:options.ready,readyRelease:options.readyRelease,readyHide:options.readyHide,targets,dispelTarget:options.dispelTarget,position,area:selection?.regionData??options.areaData,areaConfig,allocation:options.allocation??selection?.allocation,forms:options.formUuids,familiarTouch,opportunity:!!options.opportunity,mountedAttempt:options.mountedAttempt,summonConfig:options.summonConfig,usage:safe(prepared.usage),metamagic,...manualRollOptions(options.interactive),rollMode:options.rollMode??0,cost:options.activationOverride,decisions:options.decisions});
  }finally{inFlight.delete(a.actor.uuid);Hooks.callAll('nativeFlowUpdated');}
 }
 
@@ -466,7 +465,7 @@ async function run(data,user){
  for(const uuid of [...scope]){const actor=fromUuidSync(uuid,{strict:false});if(actor?.items.some(i=>profile(i).sacrificeInfusion))for(const other of enchantmentScope({actor}))if(!scope.includes(other))scope.push(other);}
  if(targets.some(t=>t.getFlag(ID,'stonePanel')))for(const t of targets){const f=fromUuidSync(t.getFlag(ID,'stonePanel')?.effect??'',{strict:false});if(f?.parent&&!scope.includes(f.parent.uuid))scope.push(f.parent.uuid);}
  for(const uuid of scope){const actor=fromUuidSync(uuid);await repairActorResources(actor);await settleNativeStatuses(actor);}
- let tx=await createCard({id:foundry.utils.randomID(),status:'running',activity:a.uuid,opportunity:!!data.opportunity,ready:data.ready,readyRelease:data.readyRelease,readyHide:data.readyHide,actor:a.actor.uuid,name:talentKey(a)?a.name:a.item.name,img:talentKey(a)?a.img:a.item.img,notices:coverage(a.item).issues,targets:data.targets,dispelTarget:data.dispelTarget,position:data.position,area:data.area,areaConfig:data.areaConfig,allocation:data.allocation,usage:data.usage,manual:!!data.manual,alchemistFree:!!data.alchemistFree&&user.isGM,rollMode:data.rollMode,cost,decisions:user.isGM?data.decisions:undefined,rolls:{},results:[],choices:{},requests:[],scope,before:capture(scope),turn:turn()});
+ let tx=await createCard({id:foundry.utils.randomID(),status:'running',activity:a.uuid,opportunity:!!data.opportunity,ready:data.ready,readyRelease:data.readyRelease,readyHide:data.readyHide,actor:a.actor.uuid,name:talentKey(a)?a.name:a.item.name,img:talentKey(a)?a.img:a.item.img,notices:coverage(a.item).issues,targets:data.targets,dispelTarget:data.dispelTarget,position:data.position,area:data.area,areaConfig:data.areaConfig,allocation:data.allocation,usage:data.usage,manual:!!data.manual,manualDamage:data.manualDamage??!!data.manual,alchemistFree:!!data.alchemistFree&&user.isGM,rollMode:data.rollMode,cost,decisions:user.isGM?data.decisions:undefined,rolls:{},results:[],choices:{},requests:[],scope,before:capture(scope),turn:turn()});
  executing++;
  try{
   if(!data.ready)await prepareHunterMulti(tx,a,targets,{choose:chooseAbility});
@@ -524,7 +523,7 @@ async function run(data,user){
 }
 
 function sourceActivity(tx){return recordedActivity(tx.activity,tx.itemData,fromUuidSync(tx.actor));}
-const specFor=(a,kind,config={})=>({actor:a.actor.uuid,activity:a.uuid,itemData:a.item.toObject(),kind,config,...(kind==='attack'&&a.flags?.[ID]?.weaponModes?{allowedAttackModes:a.flags[ID].weaponModes}:{} )});
+const specFor=(a,kind,config={})=>({actor:a.actor.uuid,activity:a.uuid,itemData:a.item.toObject(),kind,config,...(kind==='damage'&&a.type==='heal'?{healing:true}:{}),...(kind==='attack'&&a.flags?.[ID]?.weaponModes?{allowedAttackModes:a.flags[ID].weaponModes}:{} )});
 async function chooseAbility(tx,key,actor,title,choices,offer){
  if(!offer&&(/^(counter:|spell-thief:|familiar-resistance:|ebon:guard:|stoneEscape:|move-consent:|binding:)/.test(key)||key.endsWith(':reaction')))offer={};
  if(offer){
@@ -604,6 +603,7 @@ async function available(actor,trigger,a,target,attack,tx){
  for(const item of actor.items){const p=eventProfile(item,trigger),candidate=(p.smite?item.system.activities?.find(a=>a.consumption.spellSlot):null)??primaryActivity(item,trigger)??item.system.activities?.contents[0],cost=p.assistAttack&&actor.uuid!==a.actor.uuid?'reaction':p.cost??candidate?.activation.type;
    if(!offerRebuke(item,trigger,a))continue;
    if(p.trigger!==trigger||!readySpell(item)||(!candidate?.canUse&&!p.resourceFreeReaction)||!canSpend(actor,cost)||actionSpent(tx,actor,cost))continue;
+   if(p.staffShield&&(!staffShieldAvailable(candidate)||formState(actor)||!rageAllowsCasting(actor)))continue;
    if(targetsInitiator(p)&&suppressHostileReaction(actor,a.actor))continue;
    try{validateWarlockUsage({item,actor});if(candidate)validateMetamagicCasting(candidate);}catch{continue;}
    if(formState(actor)&&item.type==='spell')continue;
@@ -729,6 +729,17 @@ function counterWeapons(actor,target,rule){const source=tokenOf(actor);return ta
 async function invoke(tx,item,key,trigger,costOverride,noAction=false){
  const d20Guard=key.startsWith('d20:')||item.type==='spell'||elementalDiscipline(item)?.spell?{snapshot:guardSnapshot(tx),turn:turn()}:null;
  const p=eventProfile(item,trigger);let base=primaryActivity(item,trigger)??item.system.activities.contents[0];
+ let staffUsage;
+ if(p.staffShield){
+  // Do not materialize a hidden spell just to list a possible reaction.
+  const cast=base;
+  if(!staffShieldAvailable(cast))throw Error('Щит посоха больше недоступен.');
+  const spell=await linkedSpell(cast);
+  base=primaryActivity(spell)??spell.system.activities.contents[0];
+  if(!base||identifier(spell)!=='shield'||!spell.getFlag(ID,'wandSpell')?.defenseStaff)throw Error('Нарушена связь Щита с посохом.');
+  staffUsage=base._prepareUsageConfig({create:false,scaling:0,consume:{action:false,resources:false,spellSlot:false},cause:{activity:cast.relativeUUID,resources:true}});
+  validateWandUse(base,staffUsage);
+ }
  if(p.smite)base=item.system.activities.find(a=>a.consumption.spellSlot)??base;
  if((p.hitVariants||p.riderVariants)&&item.system.activities.size>1){const selected=await chooseAbility(tx,`${key}:variant`,item.actor,item.name,item.system.activities.map(a=>({id:a.uuid,name:a.name,img:a.img??item.img})));if(!selected)return null;base=item.system.activities.find(a=>a.uuid===selected);if(!base)return null;}
  const cost=costOverride??p.cost??base?.activation.type;if(actionSpent(tx,item.actor,cost))throw new Error('Это действие уже потрачено в рамках текущей атаки.');
@@ -741,7 +752,7 @@ async function invoke(tx,item,key,trigger,costOverride,noAction=false){
   if(!choice)return null;
   free=choice==='free';
  }
- let prepared=p.slotReduction?{usage:base._prepareUsageConfig({create:false,consume:{action:false}})}:free?{usage:{consume:{resources:false,spellSlot:false}}}:prior?.item===item.uuid&&!prior.free?{usage:prior.usage}:await prepareInvocation(tx,item,base,key);
+ let prepared=staffUsage?{usage:staffUsage}:p.slotReduction?{usage:base._prepareUsageConfig({create:false,consume:{action:false}})}:free?{usage:{consume:{resources:false,spellSlot:false}}}:prior?.item===item.uuid&&!prior.free?{usage:prior.usage}:await prepareInvocation(tx,item,base,key);
  if(!prepared)return null;
   if(d20Guard&&(d20Guard.turn!==turn()||d20Guard.snapshot!==fingerprint(capture(tx.scope)))){const error=new Error('Участник или ход изменился во время подготовки способности.');error.nativeFlowConflict=true;throw error;}
  if(p.slotReduction){const slots=Object.entries(item.actor.system.spells).filter(([id,s])=>/^spell[1-9]$/.test(id)&&s.value>0).map(([id,s])=>Number(id.slice(5)));const selected=await chooseAbility(tx,`slot:${key}`,item.actor,'Ячейка для защиты',slots.map(level=>({id:String(level),name:`Ячейка ${level} уровня`,detail:`Уменьшить урон на ${level*p.slotReduction}`})));if(!selected)return null;prepared={usage:{...base._prepareUsageConfig({create:false,consume:{action:false}}),scaling:Number(selected)-1}};}
@@ -816,7 +827,7 @@ async function incoming(tx,key,a,target,attack,trigger,damage=[]){
   const acEffects=trigger==='incomingHit'&&defender===target.actor&&!attack?.critical&&canSpend(defender,'reaction')&&!actionSpent(tx,defender,'reaction')?recipes(defender).filter(r=>r.optionalDie?.kinds.includes('ac')):[];
   if(!items.length&&!acEffects.length)continue;
   const choiceKey=defender===target.actor?key:`${key}:${defender.id}`;
-  const selected=await chooseAbility(tx,choiceKey,defender,`${defender.name} · Реакция`,[...items.map(i=>i.flags[ID]?.talent==='adept'?{id:i.uuid,name:'Адское возмездие',img:primaryActivity(i,trigger)?.img,detail:'Реакция · 1 Ци · 2к10 огнём'}:{id:i.uuid,name:i.name,img:i.img}),...acEffects.map(r=>({id:r.effect.uuid,name:r.effect.name,img:r.effect.img,detail:'Реакция · бонус к КЗ против этой атаки'}))],{trigger,subject:target.name});if(!selected)continue;
+  const selected=await chooseAbility(tx,choiceKey,defender,`${defender.name} · Реакция`,[...items.map(i=>eventProfile(i,trigger).staffShield?{id:i.uuid,name:'Щит · Посох защиты',img:primaryActivity(i,trigger).img,detail:'Реакция · +5 к КД',cost:'2 заряда посоха'}:i.flags[ID]?.talent==='adept'?{id:i.uuid,name:'Адское возмездие',img:primaryActivity(i,trigger)?.img,detail:'Реакция · 1 Ци · 2к10 огнём'}:{id:i.uuid,name:i.name,img:i.img}),...acEffects.map(r=>({id:r.effect.uuid,name:r.effect.name,img:r.effect.img,detail:'Реакция · бонус к КЗ против этой атаки'}))],{trigger,subject:target.name});if(!selected)continue;
   const inspiration=acEffects.find(r=>r.effect.uuid===selected);if(inspiration){const source=fromUuidSync(inspiration.effect.getFlag(ID,'source')),rs=await roll(tx,`attackBonus:${key}:ac`,{actor:defender.uuid,kind:'formula',formula:inspiration.optionalDie.formula,rollData:source?.getRollData(),label:'Вдохновение · защита'});await spendResponse(tx,defender,'reaction');await consumeOptionalDie(inspiration.effect);response.acBonus+=rs[0].total;continue;}
   const item=items.find(i=>i.uuid===selected);if(!item)continue;const p=eventProfile(item,trigger);
   let counterWeapon;
@@ -1156,7 +1167,7 @@ async function rotAura(target){
   const summoner=fromUuidSync(ref,{strict:false}),source=actor.items.find(i=>ebon(i)==='rot')?.system.activities.contents[0];
   if(!source||!summoner)continue;
   const dc=8+summoner.system.attributes.prof+summoner.system.abilities.cha.mod,scope=participants(source,[target]);
-  const tx=await createCard({id:foundry.utils.randomID(),name:'Гнилостная аура',img:source.item.img,actor:actor.uuid,status:'running',rolls:{},results:[],choices:{},requests:[],manual:game.settings.get(ID,'manualRolls'),before:capture(scope),scope,turn:turn(),periodic:source.uuid});
+  const tx=await createCard({id:foundry.utils.randomID(),name:'Гнилостная аура',img:source.item.img,actor:actor.uuid,status:'running',rolls:{},results:[],choices:{},requests:[],...manualRollOptions(),before:capture(scope),scope,turn:turn(),periodic:source.uuid});
   executing++;
   try{
    const [result]=await roll(tx,'save:rot:'+target.id,{actor:target.actor.uuid,kind:'save',config:{ability:'con',target:dc,rolls:[{options:saveOptions(source,target,'con')}]},label:'Гнилостная аура · '+target.name});
@@ -1447,7 +1458,7 @@ async function wildMagicTurn(combat,previous,phase){
  for(const event of events){
   if(event.effect.getFlag(ID,'wildEvent')===event.key)continue;
   if(!event.source)continue;const feature=surgeFeature(event.source)??fromUuidSync(event.effect.getFlag(ID,'source'),{strict:false});if(!feature)continue;const scope=areaScope();
-  const tx=await createCard({id:foundry.utils.randomID(),actor:event.source.uuid,name:event.effect.name,img:event.effect.img,status:'running',periodic:event.effect.uuid,scope,before:capture(scope),turn:turn(),rolls:{},results:[],choices:{},requests:[],manual:game.settings.get(ID,'manualRolls')});executing++;
+  const tx=await createCard({id:foundry.utils.randomID(),actor:event.source.uuid,name:event.effect.name,img:event.effect.img,status:'running',periodic:event.effect.uuid,scope,before:capture(scope),turn:turn(),rolls:{},results:[],choices:{},requests:[],...manualRollOptions()});executing++;
   try{
    await event.effect.setFlag(ID,'wildEvent',event.key);
    if(event.repeat)await resolveWildSurge(tx,feature,'periodic',wildApi,{repeat:true});
@@ -1580,7 +1591,8 @@ async function resolveCore(tx){
   for(let i=0;i<count;i++){
    const target=targets.find(t=>t.uuid===allocation[i]);if(!target||deadActor(target.actor)||tx.spellImmunities?.includes(target?.actor?.uuid))continue;
    if(p.blocks?.includes('shield')){
-    await incoming(tx,`incomingHit:projectile${i}`,a,target,null,'incomingHit');
+    // Simultaneous darts give each target a single opportunity to shield the whole volley.
+    if(allocation.indexOf(target.uuid)===i)await incoming(tx,`incomingHit:projectile${i}`,a,target,null,'incomingHit');
     if(target.actor.effects.some(e=>e.active&&(e.getFlag(ID,'key')?.startsWith('shield:')||e.getFlag(ID,'recipe')?.blockMagicMissile))){tx.results.push({name:target.name,outcome:'blocked'});continue;}
    }
    await stage(tx,projectile,[target],`projectile${i}`,concentration);
@@ -1648,7 +1660,7 @@ async function runAreaEvents(events){
  if(!events.length)return;
  const first=activeAreas().find(a=>events.some(e=>e.area===a.effect.uuid));if(!first)return;
  const scope=areaScope();
- let tx=await createCard({id:foundry.utils.randomID(),name:first.effect.name,img:first.effect.img,actor:first.effect.parent.uuid,status:'running',rolls:{},results:[],choices:{},requests:[],manual:game.settings.get(ID,'manualRolls'),before:capture(scope),scope,turn:turn(),periodic:first.effect.uuid});executing++;
+ let tx=await createCard({id:foundry.utils.randomID(),name:first.effect.name,img:first.effect.img,actor:first.effect.parent.uuid,status:'running',rolls:{},results:[],choices:{},requests:[],...manualRollOptions(),before:capture(scope),scope,turn:turn(),periodic:first.effect.uuid});executing++;
  tx.areaEvents=clone(events);tx.paid=tx.before;
  try{await applyAreaEvents(tx,events);await drainAreaEvents(tx);await finishWandCharges(tx,{roll});await syncAreas();await resolveDemonRelease(tx,{roll});await settleStatusScope(scope);tx.after=capture(scope);tx.status='complete';await persist(tx);
   if(tx.pathLabels?.length)recordMovementEffect(events.find(e=>e.pathId)?.pathId,tx,[...new Set(tx.pathLabels)].join(', '),!!tx.results.length);
@@ -1706,7 +1718,7 @@ const mountedApi=()=>({choose:chooseAbility,roll,optionalBonus,automaticFailure,
 async function nativeMountedEvent(movement){
  const events=mountedStatusEvents();if(!movement&&!events.length)return;
  const actor=events[0]?.actor??game.combat?.combatant?.actor??canvas.scene.tokens.find(t=>riderFor(t))?.actor;if(!actor)return;
- const scope=[...new Set(canvas.scene.tokens.filter(t=>t.actor).map(t=>t.actor.uuid))];await settleStatusScope(scope);const before=capture(scope),tx={id:foundry.utils.randomID(),actor:actor.uuid,name:'Верховая езда',img:actor.img,status:'running',common:'mounted-event',scope,before,turn:turn(),rolls:{},results:[],requests:[],choices:{},manual:game.settings.get(ID,'manualRolls'),actionCosts:{},invocations:{},usedRolls:{},rollLabels:{}};
+ const scope=[...new Set(canvas.scene.tokens.filter(t=>t.actor).map(t=>t.actor.uuid))];await settleStatusScope(scope);const before=capture(scope),tx={id:foundry.utils.randomID(),actor:actor.uuid,name:'Верховая езда',img:actor.img,status:'running',common:'mounted-event',scope,before,turn:turn(),rolls:{},results:[],requests:[],choices:{},...manualRollOptions(),actionCosts:{},invocations:{},usedRolls:{},rollLabels:{}};
  executing++;
  try{Object.assign(tx,await createCard(tx));if(movement)await movement(tx);await settleMountedStatus(tx,mountedApi());await drainAreaEvents(tx);await reconcileEffects();await syncAreas();tx.turn=turn();await settleStatusScope(scope);tx.after=capture(scope);tx.status='complete';await persist(tx);return {messageId:tx.message.id,status:tx.status,results:tx.results,rolls:tx.rolls};}
  catch(error){if(error.nativeFlowConflict){await interrupt(tx,error);}else{await restore(before);await reconcileMounts();await syncAreas();tx.status='error';tx.error=error.message;await persist(tx);}throw error;}finally{executing--;}
@@ -1779,7 +1791,7 @@ export async function periodicTurn(combat,previous,phase){
    if(!effect.active||!p||p.when!==when||effect.getFlag(ID,'periodicEvent')===eventKey||p.nextTurn&&effect.getFlag(ID,'sourceTurn')===event)continue;
    let source=fromUuidSync(effect.getFlag(ID,'source'))?.system.activities.contents[0];const target=tokenOf(actor);if(!source||!target)continue;source=withMetamagicData(source,effect.getFlag(ID,'metamagic'));
    await effect.setFlag(ID,'periodicEvent',eventKey);
-   const scope=participants(source,[target]);let tx=await createCard({id:foundry.utils.randomID(),name:effect.name,img:effect.img,actor:actor.uuid,status:'running',rolls:{},results:[],choices:{},requests:[],manual:game.settings.get(ID,'manualRolls'),before:capture(scope),scope,turn:turn(),periodic:effect.uuid});executing++;
+   const scope=participants(source,[target]);let tx=await createCard({id:foundry.utils.randomID(),name:effect.name,img:effect.img,actor:actor.uuid,status:'running',rolls:{},results:[],choices:{},requests:[],...manualRollOptions(),before:capture(scope),scope,turn:turn(),periodic:effect.uuid});executing++;
    try{
     tx.periodicTarget=target.uuid;tx.paid=tx.before;
     await resolvePeriodic(tx,source,target,actor,effect,p);
@@ -1837,7 +1849,7 @@ async function doCorrect({messageId,key},user,response=null,approvedLate=false){
  const tx={...clone(data),message};
  if(offer){
   if(!tx.paid)throw Error('Нет снимка перед расчётом действия.');
-  beginResponse(tx,offer,response.slot);tx.manual=false;
+  beginResponse(tx,offer,response.slot);tx.manual=false;tx.manualDamage=false;
    if(approvedLate){
     tx.lateApproved=true;
     const fresh=game.combat.combatant.actor.uuid;
@@ -1875,7 +1887,7 @@ async function doCorrect({messageId,key},user,response=null,approvedLate=false){
   else {await resolve(tx);await finishDelayedCasting(sourceActivity(tx));}
   await settleMountedStatus(tx,mountedApi());await drainAreaEvents(tx);
   for(const k of Object.keys(tx.rolls))if(!tx.usedRolls[k])delete tx.rolls[k];
-  if(offer){finishResponse(tx);tx.manual=data.manual;if(approvedLate)tx.reactionOffers=[]}
+  if(offer){finishResponse(tx);tx.manual=data.manual;tx.manualDamage=data.manualDamage??data.manual;if(approvedLate)tx.reactionOffers=[]}
   await syncCheckBonus(tx);await reconcileEffects();await syncAuras();await syncAreas();
   tx.turn=turn();await resolveDemonRelease(tx,{roll});await settleStatusScope(tx.scope);
   tx.after=capture(tx.scope);tx.status='complete';await persist(tx);
@@ -1893,7 +1905,7 @@ async function nativeFall({token:uuid,origin,turn:clock},user){
  const token=fromUuidSync(uuid,{strict:false}),actor=token?.actor;if(!actor?.testUserPermission(user,'OWNER')||token.parent!==canvas.scene||!actor.statuses.has('falling')||clock!==turn()||['x','y','elevation'].some(k=>token[k]!==origin?.[k]))throw Error('Положение или состояние падения изменилось.');
  const surface=nativeFallSurface(token);if(!surface)throw Error('Штатная поверхность приземления не найдена.');
  const a=fallActivity(actor),scope=participants(a,[token]),before=capture(scope),distance=token.elevation-surface.elevation;
- const tx={id:foundry.utils.randomID(),actor:actor.uuid,activity:a.uuid,itemData:a.item.toObject(),name:'Падение · '+actor.name,img:actor.img,status:'running',common:'native-fall',scope,before,turn:turn(),fall:{token:uuid,distance,reduction:0},rolls:{},results:[],requests:[],choices:{},manual:game.settings.get(ID,'manualRolls'),actionCosts:{},invocations:{},usedRolls:{},rollLabels:{}};
+ const tx={id:foundry.utils.randomID(),actor:actor.uuid,activity:a.uuid,itemData:a.item.toObject(),name:'Падение · '+actor.name,img:actor.img,status:'running',common:'native-fall',scope,before,turn:turn(),fall:{token:uuid,distance,reduction:0},rolls:{},results:[],requests:[],choices:{},...manualRollOptions(),actionCosts:{},invocations:{},usedRolls:{},rollLabels:{}};
  executing++;
  try{
   Object.assign(tx,await createCard(tx));const feature=slowFallFeature(actor),formula=dnd5e.rules.getFallDamageFormula(distance,canvas.grid.units);
@@ -2187,7 +2199,7 @@ export async function nativeWildReincarnation(uuid){
  const actor=fromUuidSync(uuid,{strict:false});if(!actor||!wildReincarnationEffect(actor)||!actor.statuses.has('dead'))return null;
  await reconcileEffects();const effect=wildReincarnationEffect(actor);if(!effect)return null;
  const scope=[...new Set([uuid,...areaScope()])],before=capture(scope);
- const tx=await createCard({id:foundry.utils.randomID(),actor:uuid,name:'Реинкарнация · дикая магия',img:actor.img,status:'running',common:'reincarnation',periodic:effect.uuid,scope,before,paid:clone(before),turn:turn(),rolls:{},requests:[],choices:{},results:[],manual:game.settings.get(ID,'manualRolls')});executing++;
+ const tx=await createCard({id:foundry.utils.randomID(),actor:uuid,name:'Реинкарнация · дикая магия',img:actor.img,status:'running',common:'reincarnation',periodic:effect.uuid,scope,before,paid:clone(before),turn:turn(),rolls:{},requests:[],choices:{},results:[],...manualRollOptions()});executing++;
  try{
   await resolveWildReincarnation(tx,actor);await reconcileEffects();await syncAuras();await syncAreas();tx.turn=turn();await resolveDemonRelease(tx,{roll});await settleStatusScope(scope);tx.after=capture(scope);tx.status='complete';await persist(tx);return {messageId:tx.message.id,status:tx.status};
  }catch(error){
@@ -2197,7 +2209,7 @@ export async function nativeWildReincarnation(uuid){
 
 async function nativeDemonReleases(){
  const all=[...new Map([...game.actors,...game.scenes.contents.flatMap(s=>s.tokens.map(t=>t.actor))].filter(Boolean).map(a=>[a.uuid,a])).values()],pending=all.filter(a=>a.effects.some(e=>e.getFlag(ID,'recipe')?.summon?.control?.awaitingRelease));if(!pending.length)return;
- const scope=pending.map(a=>a.uuid),before=capture(scope).map(row=>{const actor=fromUuidSync(row.uuid),link=actor.effects.map(e=>e.getFlag(ID,'recipe')?.summon?.control).find(c=>c?.awaitingRelease)?.concentration;const saved=nativeDemonBefore.get(link);nativeDemonBefore.delete(link);return saved??row;}),tx=await createCard({id:foundry.utils.randomID(),actor:pending[0].uuid,name:'Неконтролируемый демон · исчезновение',img:pending[0].img,status:'running',common:'demon-release',periodic:'demon-release',scope,before,turn:turn(),rolls:{},results:[],choices:{},requests:[],manual:game.settings.get(ID,'manualRolls')});executing++;
+ const scope=pending.map(a=>a.uuid),before=capture(scope).map(row=>{const actor=fromUuidSync(row.uuid),link=actor.effects.map(e=>e.getFlag(ID,'recipe')?.summon?.control).find(c=>c?.awaitingRelease)?.concentration;const saved=nativeDemonBefore.get(link);nativeDemonBefore.delete(link);return saved??row;}),tx=await createCard({id:foundry.utils.randomID(),actor:pending[0].uuid,name:'Неконтролируемый демон · исчезновение',img:pending[0].img,status:'running',common:'demon-release',periodic:'demon-release',scope,before,turn:turn(),rolls:{},results:[],choices:{},requests:[],...manualRollOptions()});executing++;
  try{await resolveDemonRelease(tx,{roll});await settleStatusScope(scope);tx.after=capture(scope);tx.status='complete';await persist(tx);}catch(error){await restore(tx.before);tx.error=error.message;tx.status='error';await persist(tx);}finally{executing--;}
 }
 
@@ -2209,7 +2221,7 @@ async function perfectedArmorerTurn(combat,previous){
   const selected=await rpc(owner(a.actor),'choose',{actor:a.actor.uuid,title:a.item.name+' · конец хода '+target.name,choices:[{id:a.uuid,name:a.item.name,img:a.item.img,detail:'Реакция · спасбросок Силы и притягивание до 25 футов'}]});
   if(expected!==turn())return;
   if(selected!==a.uuid||!perfectedArmorerCandidates(target).some(v=>v.uuid===a.uuid))continue;
-  await run({activity:a.uuid,targets:[target.uuid],cost:'reaction',armorerEnd:true,manual:game.settings.get(ID,'manualRolls')},game.user);
+  await run({activity:a.uuid,targets:[target.uuid],cost:'reaction',armorerEnd:true,...manualRollOptions()},game.user);
  }
 }
 async function perfectedArmorerPull(tx,key,a,target,outcome){

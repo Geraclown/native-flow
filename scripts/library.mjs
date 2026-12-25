@@ -5,6 +5,7 @@ import {nativeSummonManaged,nativeSummonRule} from './summon-rules.mjs';
 import {infusionEvents,infusionActivityAdjustment} from './infusion-powers.mjs';
 import {distanceAt,convertRange} from './opportunity.mjs';
 import {ID} from './rules.mjs';
+import {staffShieldCast} from './wands.mjs';
 import {knownMechanics} from './known-mechanics.mjs';
 import {mechanicIdentifier,laaruIdentity} from './compatibility.mjs';
 import {laaruElementalDisciplines} from './laaru-data.mjs';
@@ -311,8 +312,8 @@ export function profile(item){
  const explicit=item.getFlag(ID,'mechanics');
  const base=explicit??counterspellProfile(item)??dispelMagicProfile(item)??(edition(item)==='2014'?legacyProfiles[identifier(item)]:null)??library[identifier(item)]??{};
  let p=foundry.utils.deepClone(base);if(nativeSummonRule(item)?.objectCommand)p.native=true;
- // The LMoP staff casts Shield proactively. A separately learned Shield
- // retains its incoming-hit reaction, including on the very same actor.
+ // The cached copy handles proactive casts. Only the weapon offers the
+ // staff reaction, so creating this cache cannot add a duplicate choice.
  if(item.getFlag(ID,'wandSpell')?.defenseStaff&&identifier(item)==='shield'){
   delete p.trigger;p.cost='action';
  }
@@ -411,7 +412,11 @@ export function activityProfile(a){
  if(id==='natures-ward'){p.coverZone=a.activation.type==='bonus'?'move':'create';p.effect={seconds:60,endOnSourceIncapacitated:true,replaceNative:true};}
  return p;
 }
-export function eventProfile(item,trigger){const p=profile(item);return p.events?.[trigger]?{...p,...p.events[trigger],trigger}:p;}
+export function eventProfile(item,trigger){
+ const cast=trigger==='incomingHit'&&staffShieldCast(item);
+ if(cast)return {...library.shield,activityId:cast.id,staffShield:true};
+ const p=profile(item);return p.events?.[trigger]?{...p,...p.events[trigger],trigger}:p;
+}
 export function primaryActivity(item,trigger){const p=trigger?eventProfile(item,trigger):profile(item),as=[...(item.system.activities??[])];if(!trigger&&nativeSummonRule(item)?.castActivity)return as.find(a=>a.id===nativeSummonRule(item).castActivity);if(!trigger&&(nativeSummonRule(item)?.control||nativeSummonRule(item)?.objectCommand)){const summon=as.find(nativeSummonManaged);if(summon)return summon;}return p.activityId?as.find(a=>a.id===p.activityId):p.transform?(as.find(a=>a.type==='save')??as[0]):p.area?(as.find(a=>a.consumption.spellSlot)??as.find(a=>a.activation.type==='action')??as[0]):p.sequence?as.find(a=>a.type===p.sequence[0]):p.projectiles?(as.find(a=>a.consumption.spellSlot)??as[0]):p.trigger?(as.find(a=>a.type===(p.activity??(p.trigger==='hit'?'damage':'utility'))&&(!p.activation||a.activation.type===p.activation)&&a.consumption?.targets.every(t=>Number(t.value)>=0||!Number.isFinite(Number(t.value))))??as[0]):null;}
 export function bonusDrink(a){
  if(a.item.type!=='consumable'||a.item.system.type?.value!=='potion'||a.activation?.type!=='action')return false;

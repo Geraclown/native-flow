@@ -1,5 +1,5 @@
 import {patchPhantasmalSummon} from './wizard-illusion.mjs';
-import {expireSteed} from './steed.mjs';
+import {expireSteed,applySteedAppearance} from './steed.mjs';
 import {durationSeconds} from './effects.mjs';
 import {syncDemonCircles} from './demon-summons.mjs';
 import {ID} from './rules.mjs';
@@ -77,6 +77,7 @@ export async function createManagedSummon(activity,tx,{source,position,seconds=6
  const tokenData=token.toObject();tokenData._id=tokenId;delete tokenData.delta?._id;
  const actorData=Object.fromEntries(['name','img','system','items','effects','flags'].map(k=>[k,copy(sourceData[k])]));
  patchPhantasmalSummon(activity,actorData);
+ applySteedAppearance(nativeProfile,actorData,tokenData);
  actorData.flags??={};actorData.flags.dnd5e??={};actorData.flags.dnd5e.summon={...actorData.flags.dnd5e.summon,origin:activity.item.uuid};actorData.flags[ID]??={};actorData.flags[ID].managedSummon=link;
  const record={source:source.uuid,template:template.id,token:tokenData,actor:actorData,combatants:[],initiative,endOnZeroHP};
  const rule=copy(summonRule(casterEffect)??{scene:canvas.scene.id,tokens:[]});rule.tokens.push(record);if(control)rule.control=copy(control);

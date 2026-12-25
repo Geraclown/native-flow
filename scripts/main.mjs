@@ -28,6 +28,7 @@ import {library,coverage,profile,identifier,primaryActivity,registerWeaponAbilit
 import {choiceDialog} from './choice-dialog.mjs';
 import {registerOpportunities} from './opportunity.mjs';
 import {registerMovement} from './movement.mjs';
+import {registerGhostlyStride} from './steed.mjs';
 import {registerMovementJournal} from './movement-undo.mjs';
 import {syncAreas,registerWindMovement,registerFogVision} from './areas.mjs';
 import {registerLegacy} from './legacy.mjs';
@@ -41,7 +42,13 @@ import {registerRoguePassives} from './rogue.mjs';
 registerLegacy();
 Hooks.once('init',()=>{
  configureMode();
- for(const [key,name,scope,def] of [['showPanel','Панель действий','client',true],['manualRolls','Игроки бросают кубики вручную','world',true],['showCombat','Лента инициативы','client',true],['compactChat','Компактный чат','client',true]])game.settings.register(ID,key,{name,scope,config:key==='showPanel'||!panelOnly(),type:Boolean,default:def,onChange:()=>{if(game.ready){renderPanel();if(!panelOnly())renderCombat();}}});
+ for(const [key,name,scope,def,hint] of [
+  ['showPanel','Панель действий','client',true],
+  ['manualRolls','Игроки бросают кубики вручную','world',true,'Атаки, проверки, спасброски и лечение. Для урона есть отдельная настройка.'],
+  ['manualDamageRolls','Игроки бросают урон вручную','world',false,'Включите, чтобы подтверждать бросок урона в чате. Если выключено, Native Flow сам бросает урон после попадания или спасброска.'],
+  ['showCombat','Лента инициативы','client',true],
+  ['compactChat','Компактный чат','client',true]
+ ])game.settings.register(ID,key,{name,scope,hint:hint??'',config:key==='showPanel'||!panelOnly(),type:Boolean,default:def,onChange:()=>{if(game.ready){renderPanel();if(!panelOnly())renderCombat();}}});
  game.settings.register(ID,'bonusPotions',{name:'Зелья бонусным действием',hint:'Выпить зелье самому можно бонусным действием. Для другого существа применяется стоимость из предмета.',scope:'world',config:!panelOnly(),type:Boolean,default:false,onChange:renderPanel});
  game.settings.register(ID,'allowMultipleSpells',{name:'Разрешить несколько магических действий за ход',hint:'Можно тратить несколько ячеек за ход, сочетать заклинания за действие и бонусное действие, в том числе с «Ускоренным заклинанием», и применять магию за «Всплеск действий». Действия, ячейки и очки чародейства расходуются как обычно.',scope:'world',config:!panelOnly(),type:Boolean,default:false,onChange:renderPanel});
  game.settings.register(ID,'panelLayout',{scope:'client',config:false,type:Object,default:{},onChange:renderPanel});
@@ -163,6 +170,7 @@ Hooks.on('dnd5e.postBuildDamageRollConfig',(process,roll,index)=>{
 });
 Hooks.once('ready',async()=>{
  registerNativeRestorationGuards();registerBardRecovery();
+ registerGhostlyStride();
  registerFogVision();
  registerStoneWall();
  registerRoguePassives();registerHelpRolls();

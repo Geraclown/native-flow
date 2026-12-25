@@ -39,6 +39,10 @@ const modern={
  phbsplUnseenServ:{initiative:'none',harmless:true,unoccupied:true,endOnZeroHP:true,objectCommand:'unseen-servant'}
 };
 export const NATIVE_SUMMON_RULES={legacy,modern};
+export function deathKnightSteed(item){
+ const classes=item?.actor?.classes;
+ return !!(classes?.paladin?.flags?.['native-flow']?.ebon==='knight'||classes?.deathknight);
+}
 export function nativeSummonRule(item){
  if(item?.flags?.['native-flow']?.ebon==='summon')return {unoccupied:true,seePlacement:true,initiative:'caster',endOnZeroHP:true};
  if(item.system.source?.rules==='2014'&&[item._stats?.compendiumSource,item.flags?.['native-flow']?.laaruSource,item.flags?.dnd5e?.sourceId].some(r=>/^Compendium\.laaru-dnd5-hw\.classfeatures\.(?:Item\.)?wcSlc8osgFXbiHWt$/.test(r??'')))return {initiative:'none',unoccupied:true,endOnZeroHP:false};
@@ -47,6 +51,8 @@ export function nativeSummonRule(item){
  const cannonSource=(item._stats?.compendiumSource??item.flags?.['native-flow']?.laaruSource??item.flags?.dnd5e?.sourceId)?.split('.').at(-1)??item.id;
  if(item.system.source?.rules==='2014'&&cannonSource==='cMARZiwZkrFNczcd')return {initiative:'none',unoccupied:true,endOnZeroHP:true};
  const refs=[item._stats?.compendiumSource,item.flags?.['native-flow']?.laaruSource,item.flags?.dnd5e?.sourceId];
+ if(item.system.identifier==='find-steed'&&item.system.source?.rules!=='2014'&&deathKnightSteed(item)&&
+  refs.some(ref=>/^Compendium\.dnd5e\.spells24\.(?:Item\.)?phbsplFindSteed0$/.test(ref??'')))return modern.phbsplFindSteed0;
  for(const ref of refs){const match=/^Compendium\.(laaru-dnd5-hw|fifthpendium)\.spells\.(?:Item\.)?([A-Za-z0-9]+)$/.exec(ref??'');if(!match)continue;
   if(match[1]==='laaru-dnd5-hw'&&item.system.source?.rules==='2014')return legacy[match[2]]?{...legacy[match[2]],endOnZeroHP:legacy[match[2]].endOnZeroHP??['caster','roll','group'].includes(legacy[match[2]].initiative)}:null;
   if(match[1]==='fifthpendium'&&item.system.source?.rules==='2024')return modern[match[2]]?{...modern[match[2]],endOnZeroHP:modern[match[2]].endOnZeroHP??['caster','roll','group'].includes(modern[match[2]].initiative)}:null;

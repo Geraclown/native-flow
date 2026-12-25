@@ -156,7 +156,21 @@ export function registerNativeRestorationGuards(){
  // onUpdateHP awaits the whole bloodied -> downed chain. Actor._onUpdate
  // does not await it, and _onUpdateExhaustion drops _applyDelta's promise.
  const attributes=dnd5e.dataModels.actor.AttributesFields,updateHP=attributes.onUpdateHP;
- attributes.onUpdateHP=function(...args){return trackNativeStatus(this.parent,updateHP.apply(this,args));};
+ attributes.onUpdateHP=function(changed,options,userId){
+  const actor=this.parent,result=updateHP.apply(this,arguments);
+  // 5.x (and 6.x with auto-downed disabled) won't remove our zero-HP
+  // effect. Wait for native status writes first, then remove only its
+  // remaining source. Other causes of unconsciousness and prone survive.
+  if(userId!==game.userId||options?.nativeFlowRestore||isRestoring()||!(changed.system?.attributes?.hp?.value>0))return trackNativeStatus(actor,result);
+  return trackNativeStatus(actor,Promise.resolve(result).then(async value=>{
+   if(actor.system.attributes.hp.value>0&&!actor.statuses.has('dead')){
+    const ids=actor.effects.filter(e=>e.getFlag('dnd5e','autoDowned')&&e.statuses.has('unconscious')||
+     e.statuses.size===1&&e.statuses.has('stable')&&!e.origin).map(e=>e.id);
+    if(ids.length)await deleteEffects(actor,ids);
+   }
+   return value;
+  }));
+ };
  const conditions=dnd5e.dataModels.activeEffect.ConditionData;
  // dnd5e 5.x applies conditions through its Actor/ActiveEffect documents.
  if(!conditions)return;
