@@ -2,9 +2,42 @@
   "id": "native-flow",
   "title": "Native Flow — самостоятельное ядро",
   "description": "Собственный движок боя и панель на родных данных dnd5e. Без встроенных модулей автоматизации.",
-  "version": "0.8.0-alpha.22.dnd5e5.4",
-  "manifest": "https://raw.githubusercontent.com/Geraclown/native-flow/foundry-14.365/module.json",
-  "download": "https://github.com/Geraclown/native-flow/releases/download/v0.8.0-alpha.22.dnd5e5.4/native-flow.zip",
+  "version": "0.8.0-alpha.34.dnd5e5.1",
+  "packs": [
+    {
+      "name": "talents",
+      "label": "Native Flow · Черты и домашние умения",
+      "path": "packs/talents",
+      "type": "Item",
+      "system": "dnd5e",
+      "ownership": {
+        "PLAYER": "OBSERVER",
+        "ASSISTANT": "OWNER"
+      }
+    },
+    {
+      "name": "ebon-blade",
+      "label": "Рыцарь смерти · Чёрный Клинок",
+      "path": "packs/ebon-blade",
+      "type": "Item",
+      "system": "dnd5e",
+      "ownership": {
+        "PLAYER": "OBSERVER",
+        "ASSISTANT": "OWNER"
+      }
+    },
+    {
+      "name": "ebon-spirits",
+      "label": "Чёрный Клинок · Призываемые духи",
+      "path": "packs/ebon-spirits",
+      "type": "Actor",
+      "system": "dnd5e",
+      "ownership": {
+        "PLAYER": "OBSERVER",
+        "ASSISTANT": "OWNER"
+      }
+    }
+  ],
   "authors": [
     {
       "name": "Native Flow"
@@ -42,5 +75,7 @@
       "damage": {}
     }
   },
-  "url": "https://github.com/Geraclown/native-flow"
+  "url": "https://github.com/Geraclown/native-flow",
+  "manifest": "https://raw.githubusercontent.com/Geraclown/native-flow/foundry-14.365/module.json",
+  "download": "https://raw.githubusercontent.com/Geraclown/native-flow/v0.8.0-alpha.34.dnd5e5.1/dist/native-flow.zip"
 }

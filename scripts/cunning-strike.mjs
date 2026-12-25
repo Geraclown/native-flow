@@ -2,7 +2,7 @@ import {ID} from './rules.mjs';
 import {identifier,edition} from './library.mjs';
 import {applyEffects} from './effects.mjs';
 import {saveOptions,automaticFailure} from './conditions.mjs';
-import {capture,fingerprint,turn,speed,incapacitated,dazedMovementAllowed} from './state.mjs';
+import {guardSnapshot,capture,fingerprint,turn,speed,incapacitated,dazedMovementAllowed} from './state.mjs';
 import {rpc,owner} from './transport.mjs';
 import {distanceAt,convertRange} from './opportunity.mjs';
 
@@ -61,7 +61,7 @@ function handTargets(actor,original){
 async function withdraw(tx,key,actor,{move}){
  const token=tokenOf(actor),maximum=speed(actor)/2;
  if(!token||!maximum||incapacitated(actor)||['grappled','restrained'].some(s=>actor.statuses.has(s))||!dazedMovementAllowed(actor))return;
- const expected=fingerprint(capture(tx.scope)),expectedTurn=turn();tx.destinations??={};
+ const expected=guardSnapshot(tx),expectedTurn=turn();tx.destinations??={};
  const destination=Object.hasOwn(tx.destinations,key)?tx.destinations[key]:await rpc(owner(actor),'maneuver-destination',{token:token.uuid,maximum});
  if(expectedTurn!==turn()||expected!==fingerprint(capture(tx.scope))){const error=new Error('Участники изменились во время выбора Отступления.');error.nativeFlowConflict=true;throw error;}
  tx.destinations[key]=destination;if(!destination)return;
@@ -76,7 +76,7 @@ async function withdraw(tx,key,actor,{move}){
   if(token.object.measureMovementPath([origin,point],{preview:false}).cost>Math.min(maximum,speed(actor)/2)+.01)break;
   // Displacement is solely the native no-cost/OA transport. Each small step
   // still enters the ordinary area journal, including Spike Growth damage.
-  if(!await move(token,[{...point,action:'displace'}],{nativeFlowOpportunityResolved:true,nativeFlowAreasResolved:true,animate:true},tx))break;
+  if(!await move(token,[{...point,action:'nativeFlowForced'}],{nativeFlowOpportunityResolved:true,nativeFlowAreasResolved:true,animate:true},tx))break;
  }
  tx.results.push({name:actor.name,outcome:'Отступление без провоцированных атак'});
 }

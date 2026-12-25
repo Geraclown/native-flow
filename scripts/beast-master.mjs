@@ -1,5 +1,5 @@
 import {ID} from './rules.mjs';
-import {clone,actors,isRestoring,incapacitated,combatFor,canSpend,spend,economy,turn,capture,fingerprint,companionOwner} from './state.mjs';
+import {guardSnapshot,clone,actors,isRestoring,incapacitated,combatFor,canSpend,spend,economy,turn,capture,fingerprint,companionOwner} from './state.mjs';
 import {distanceAt,convertRange} from './opportunity.mjs';
 import {recordManagedSummon} from './summons.mjs';
 import {castsSpell} from './library.mjs';
@@ -49,7 +49,7 @@ export function validateBeastMaster(a,targets=[]){
 export async function preparePrimalUsage(tx,a,usage,{choose}){
  if(!a.flags?.[ID]?.primalRevive)return null;validateBeastMaster(a);
  const rows=Object.entries(a.actor.system.spells).filter(([key,s])=>(/^spell[1-9]$/.test(key)||key==='pact')&&s.value>0&&Number(s.level??key.slice(5))>=1).map(([id,s])=>({id,name:`Ячейка ${s.level??id.slice(5)}-го уровня`,detail:'Осталось '+s.value}));
- const before=fingerprint(capture(tx.scope)),clock=turn(),selected=await choose(tx,'primal:revive-slot',a.actor,'Восстановить первичного спутника',rows);if(clock!==turn()||before!==fingerprint(capture(tx.scope))){const e=Error('Участники изменились во время выбора ячейки.');e.nativeFlowConflict=true;throw e;}if(!rows.some(r=>r.id===selected))throw Error('Восстановление отменено.');
+ const before=guardSnapshot(tx),clock=turn(),selected=await choose(tx,'primal:revive-slot',a.actor,'Восстановить первичного спутника',rows);if(clock!==turn()||before!==fingerprint(capture(tx.scope))){const e=Error('Участники изменились во время выбора ячейки.');e.nativeFlowConflict=true;throw e;}if(!rows.some(r=>r.id===selected))throw Error('Восстановление отменено.');
  return{activity:a.item.clone({[`system.activities.${a.id}.consumption`]:{spellSlot:false,targets:[{type:'attribute',target:'spells.'+selected+'.value',value:'1',scaling:{}}]}},{keepId:true}).system.activities.get(a.id),usage:{...usage,consume:{action:false,spellSlot:false,resources:true}}};
 }
 /** The existing companion budget is shared with the creator's turn. A command
@@ -57,7 +57,7 @@ export async function preparePrimalUsage(tx,a,usage,{choose}){
 export async function payPrimalCommand(tx,actor,{attack=false,kind=null,cost='action',choose}){
  const owner=companionOwner(actor);if(!owner||cost!=='action'||['dodge','prone'].includes(kind)||economy(actor).action||incapacitated(owner)||!combatFor(actor))return;
  const rows=[...(canSpend(owner,'bonus')?[{id:'bonus',name:'Приказать зверю · бонусное действие'}]:[]),...(attack&&canSpend(owner,'action',{attack:true})?[{id:'attack',name:'Заменить одну свою атаку приказом'}]:[])];
- const before=fingerprint(capture(tx.scope)),clock=turn(),selected=await choose(tx,'companion-command',owner,'Действие зверя',rows);
+ const before=guardSnapshot(tx),clock=turn(),selected=await choose(tx,'companion-command',owner,'Действие зверя',rows);
  if(clock!==turn()||before!==fingerprint(capture(tx.scope))){const e=Error('Участники изменились во время выбора приказа.');e.nativeFlowConflict=true;throw e;}
  if(!rows.some(r=>r.id===selected))throw Error('Приказ не отдан. Ресурсы не потрачены.');await spend(owner,selected==='bonus'?'bonus':'action',{attack:selected==='attack'});
 }
@@ -91,7 +91,7 @@ export async function beastMasterRest(actor,result){if(result.longRest&&feature(
 export async function shareBeastSpell(tx,a,targets,{choose}){
  if(!castsSpell(a)||level(a.actor)<15||!feature(a.actor,'share')||!targets.some(t=>t.actor.uuid===a.actor.uuid)||a.target.template.type)return targets;
  const animalToken=a.actor.effects.filter(e=>e.getFlag(ID,'animalCompanion')).map(e=>game.scenes.get(e.getFlag(ID,'recipe')?.summon?.scene)?.tokens.get(e.getFlag(ID,'animalCompanion').token)).find(t=>t?.actor&&!t.actor.getFlag(ID,'animalCompanion')?.replaced&&t.actor.system.attributes.hp.value>0),state=activeState(a.actor),beast=state?.token??animalToken,source=tokenOf(a.actor);if(!beast||beast.parent.id!==canvas.scene.id||beast.actor.system.attributes.hp.value<=0||targets.some(t=>t.actor.uuid===beast.actor.uuid)||distanceAt(source,beast)>convertRange(30)+.01)return targets;
- const before=fingerprint(capture(tx.scope)),clock=turn(),selected=await choose(tx,'primal:share:'+a.id,a.actor,'Общие заклинания',[{id:beast.uuid,name:beast.name,img:beast.texture.src,detail:'Применить это же заклинание к спутнику'}]);
+ const before=guardSnapshot(tx),clock=turn(),selected=await choose(tx,'primal:share:'+a.id,a.actor,'Общие заклинания',[{id:beast.uuid,name:beast.name,img:beast.texture.src,detail:'Применить это же заклинание к спутнику'}]);
  if(clock!==turn()||before!==fingerprint(capture(tx.scope))){const error=Error('Участники изменились во время выбора общего заклинания.');error.nativeFlowConflict=true;throw error;}
  if(selected!==beast.uuid)return targets;
  if(distanceAt(source,beast)>convertRange(30)+.01)throw Error('Спутник вышел за пределы 30 футов.');

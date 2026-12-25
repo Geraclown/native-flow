@@ -1,5 +1,5 @@
 import {ID} from './rules.mjs';
-import {capture,fingerprint,turn,combatFor,actors,isRestoring} from './state.mjs';
+import {guardSnapshot,capture,fingerprint,turn,combatFor,actors,isRestoring} from './state.mjs';
 import {rpc,owner,isGM} from './transport.mjs';
 import {wizardBookSpell} from './wizard-rest.mjs';
 import {phantasmalOptions,phantasmalLinked} from './wizard-illusion.mjs';
@@ -66,7 +66,7 @@ export async function draftWizardFree(a,usage={}){
  const option=options.find(o=>o.payment.uuid===choice);if(!option)throw Error('Неизвестный способ применения.');return wizardFreeUsage(a,option);
 }
 async function guardChoose(tx,key,feature,title,choices,choose){
- const before=fingerprint(capture(tx.scope)),clock=turn(),value=await choose(tx,key,feature.actor,title,choices);
+ const before=guardSnapshot(tx),clock=turn(),value=await choose(tx,key,feature.actor,title,choices);
  if(before!==fingerprint(capture(tx.scope))||clock!==turn()){const error=Error('Персонаж изменился во время выбора заклинаний.');error.nativeFlowConflict=true;throw error;}return value;
 }
 async function installPreparation(feature,selected){

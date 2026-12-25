@@ -1,5 +1,5 @@
 import {ID} from './rules.mjs';
-import {clone,incapacitated,capture,fingerprint,turn,actors} from './state.mjs';
+import {guardSnapshot,clone,incapacitated,capture,fingerprint,turn,actors} from './state.mjs';
 import {enchantmentActors} from './enchantments.mjs';
 import {castsSpell,identifier} from './library.mjs';
 import {claimSpellObjectDamageBonus} from './spell-objects.mjs';
@@ -70,7 +70,7 @@ export function alchemistScope(a){
  const uuid=elixirRecord(a.item)?.creator;return uuid&&fromUuidSync(uuid,{strict:false})?[uuid]:[];
 }
 async function selected(tx,key,a,title,choices,choose){
- const before=fingerprint(capture(tx.scope)),clock=turn(),value=await choose(tx,key,a.actor,title,choices);
+ const before=guardSnapshot(tx),clock=turn(),value=await choose(tx,key,a.actor,title,choices);
  if(before!==fingerprint(capture(tx.scope))||clock!==turn()){const error=Error('Персонаж изменился во время выбора эликсира.');error.nativeFlowConflict=true;throw error;}
  return value;
 }

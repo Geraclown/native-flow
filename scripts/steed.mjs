@@ -1,6 +1,6 @@
 import {ID} from './rules.mjs';
 import {nativeSummonRule} from './summon-rules.mjs';
-import {clone,canSpend,spend,incapacitated,isRestoring,actors,capture,fingerprint,turn} from './state.mjs';
+import {guardSnapshot,clone,canSpend,spend,incapacitated,isRestoring,actors,capture,fingerprint,turn} from './state.mjs';
 import {recordManagedSummon,syncManagedSummons,setManagedSummonPocket} from './summons.mjs';
 import {distanceAt,convertRange} from './opportunity.mjs';
 import {castsSpell} from './library.mjs';
@@ -33,7 +33,7 @@ export function steedActivity(a){
 }
 export async function prepareSteedSummon(a,tx,usage,{choose}){
  const edition=steedEdition(a.item);if(!edition)return;
- const previous=steedBond(a.actor),saved=tx.steed??{},before=fingerprint(capture(tx.scope)),clock=turn();let creatureType=saved.creatureType??usage.summons?.creatureType,language=saved.language??previous?.language;
+ const previous=steedBond(a.actor),saved=tx.steed??{},before=guardSnapshot(tx),clock=turn();let creatureType=saved.creatureType??usage.summons?.creatureType,language=saved.language??previous?.language;
  if(edition==='2014'){
   if(!creatureType)creatureType=previous?.creatureType??await choose(tx,'steed:type',a.actor,'Природа духа скакуна',[{id:'celestial',name:'Небожитель'},{id:'fey',name:'Фея'},{id:'fiend',name:'Исчадие'}]);
   if(!['celestial','fey','fiend'].includes(creatureType))throw Error('Выбор природы скакуна отменён.');
@@ -116,7 +116,7 @@ export async function steedLifeBond(a,target,before){
 export async function shareSteedSpell(tx,a,targets,{choose}){
  if(!castsSpell(a)||targets.length!==1||targets[0].actor.uuid!==a.actor.uuid||a.target.template.type)return targets;
  const bond=steedBond(a.actor);if(bond?.edition!=='2014'||!bond.token||mountFor(a.actor)?.uuid!==bond.token.uuid)return targets;
- const before=fingerprint(capture(tx.scope)),clock=turn(),selected=await choose(tx,'steed:share:'+a.id,a.actor,'Заклинание на себя и скакуна',[{id:bond.token.uuid,name:bond.token.name,img:bond.token.texture.src}]);
+ const before=guardSnapshot(tx),clock=turn(),selected=await choose(tx,'steed:share:'+a.id,a.actor,'Заклинание на себя и скакуна',[{id:bond.token.uuid,name:bond.token.name,img:bond.token.texture.src}]);
  if(clock!==turn()||before!==fingerprint(capture(tx.scope))){const e=Error('Участники изменились во время выбора общего заклинания.');e.nativeFlowConflict=true;throw e;}
  return selected===bond.token.uuid?[...targets,bond.token]:targets;
 }

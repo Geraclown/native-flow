@@ -1,6 +1,6 @@
 import {ID} from './rules.mjs';
 import {nativeSummonRule} from './summon-rules.mjs';
-import {capture,fingerprint,turn,incapacitated} from './state.mjs';
+import {guardSnapshot,capture,fingerprint,turn,incapacitated} from './state.mjs';
 import {gm,isGM} from './transport.mjs';
 import {releaseManagedSummonControl,syncManagedSummons,recordManagedSummon} from './summons.mjs';
 
@@ -21,7 +21,7 @@ export async function prepareDemonSummon(activity,tx,{choose,roll,rpc}){
   tx.demonGroup=value<=2?{count:2,cr:1}:value<=4?{count:4,cr:.5}:{count:8,cr:.25};
  }
  if(!tx.summonDemon){
-  const before=fingerprint(capture(tx.scope)),clock=turn(),circle=await choose(tx,'summon:blood-circle',activity.actor,'Начертить защитный круг кровью?',[{id:'yes',name:'Начертить круг · кровь будет израсходована'},{id:'no',name:'Без круга'}]);unchanged(tx,before,clock);
+  const before=guardSnapshot(tx),clock=turn(),circle=await choose(tx,'summon:blood-circle',activity.actor,'Начертить защитный круг кровью?',[{id:'yes',name:'Начертить круг · кровь будет израсходована'},{id:'no',name:'Без круга'}]);unchanged(tx,before,clock);
   let confirmed=false;if(circle==='yes'){
    const answer=await rpc(gm(),'choose',{actor:activity.actor.uuid,title:'Мастер · кровь гуманоида, умершего за последние 24 часа, имеется?',choices:[{id:'yes',name:'Да, реагент использован для круга'},{id:'no',name:'Нет'}]});unchanged(tx,before,clock);if(answer!=='yes')throw Error('Для круга нужен указанный в заклинании реагент. Ресурсы не потрачены.');confirmed=true;
   }
@@ -35,7 +35,7 @@ export async function validateDemonSource(activity,source,tx,{rpc}){
  const subtype=source.system.details.type.subtype?.trim().toLowerCase();if(['demon','демон','демоны'].includes(subtype))return;
  // Type fiend alone includes devils, yugoloths and other non-demons. Only the
  // source's structured subtype or explicit GM confirmation authorizes a demon.
- const key='summon:demon-type:'+source.uuid,before=fingerprint(capture(tx.scope)),clock=turn();let answer=tx.choices[key];
+ const key='summon:demon-type:'+source.uuid,before=guardSnapshot(tx),clock=turn();let answer=tx.choices[key];
  if(!answer){answer=await rpc(gm(),'choose',{actor:activity.actor.uuid,title:'Мастер · '+source.name+' является демоном?',choices:[{id:'yes',name:'Да, это демон'},{id:'no',name:'Нет'}]});unchanged(tx,before,clock);tx.choices[key]=answer;}
  if(answer!=='yes')throw Error('Это заклинание призывает только демонов. Ресурсы не потрачены.');
 }

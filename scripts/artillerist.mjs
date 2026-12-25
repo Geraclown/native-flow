@@ -1,5 +1,5 @@
 import {ID} from './rules.mjs';
-import {clone,capture,fingerprint,turn,combatFor,incapacitated,isRestoring,actors} from './state.mjs';
+import {guardSnapshot,clone,capture,fingerprint,turn,combatFor,incapacitated,isRestoring,actors} from './state.mjs';
 import {castsSpell} from './library.mjs';
 import {enchantmentActors} from './enchantments.mjs';
 import {claimSpellObjectDamageBonus} from './spell-objects.mjs';
@@ -78,7 +78,7 @@ export async function arcaneFirearmBonus(tx,key,a,{choose,roll}){
 }
 
 function guard(tx,before,clock){if(clock!==turn()||before!==fingerprint(capture(tx.scope))){const e=Error('Участники изменились во время выбора пушки.');e.nativeFlowConflict=true;throw e;}}
-async function selected(tx,key,a,title,choices,choose){const before=fingerprint(capture(tx.scope)),clock=turn(),value=await choose(tx,key,a.actor,title,choices);guard(tx,before,clock);return value;}
+async function selected(tx,key,a,title,choices,choose){const before=guardSnapshot(tx),clock=turn(),value=await choose(tx,key,a.actor,title,choices);guard(tx,before,clock);return value;}
 export async function prepareCannonCreation(tx,a,usage,api,config={}){
  if(!a.flags?.[ID]?.cannonCreate)return null;validateArtillerist(a);
  const available=(level(a.actor)>=15&&feature(a.actor,'fortified')?2:1)-cannonStates(a.actor).length;
@@ -148,7 +148,7 @@ export async function cannonConePicker({actor,token}){
 async function activateCannon(tx,a,state,api,key){
  const attack=cannonAttack(a,state),kind=state.record.kind;let targets;
  if(kind==='flamethrower'){
-  tx.cannonAreas??={};const before=fingerprint(capture(tx.scope)),clock=turn(),selection=tx.cannonAreas[state.token.id]??await api.rpc(api.owner(a.actor),'cannon-cone',{actor:a.actor.uuid,token:state.token.uuid});guard(tx,before,clock);if(!selection?.area)throw Error('Область огнемёта не выбрана.');
+  tx.cannonAreas??={};const before=guardSnapshot(tx),clock=turn(),selection=tx.cannonAreas[state.token.id]??await api.rpc(api.owner(a.actor),'cannon-cone',{actor:a.actor.uuid,token:state.token.uuid});guard(tx,before,clock);if(!selection?.area)throw Error('Область огнемёта не выбрана.');
   const native=state.token.actor.items.contents.flatMap(i=>i.system.activities.contents).find(v=>v.type==='save');validateAreaRange(native,selection.area);
   const shapes=selection.area.flatMap(r=>r.shapes??[]),radius=convertRange(15)/canvas.scene.grid.distance*canvas.scene.grid.size;
   if(shapes.length!==1||shapes[0].type!=='cone'||Math.abs(shapes[0].radius-radius)>.1||Math.abs(shapes[0].angle-CONFIG.MeasuredTemplate.defaults.angle)>.05)throw Error('Для огнемёта требуется родной конус длиной 15 футов.');
@@ -177,7 +177,7 @@ export async function useCannon(tx,a,targets,api){
   const key='cannon:'+index;
   if(handle){
    if(state.token.actor.system.traits.size!=='tiny')throw Error('Держать в одной руке можно только крошечную пушку.');
-   if(state.record.carrier){const before=fingerprint(capture(tx.scope)),clock=turn(),p=await api.rpc(api.owner(a.actor),'maneuver-destination',{token:state.token.uuid,maximum:convertRange(5)});guard(tx,before,clock);movementValid(state.token,p);if(distanceAt(tokenOf(a.actor),{...state.token.toObject(),...p})>convertRange(5)+.01)throw Error('Поставьте пушку рядом с собой.');await state.effect.setFlag(ID,'artilleristCannon.carrier',null);await state.token.update(p,{nativeFlowCannonCommand:true});}
+   if(state.record.carrier){const before=guardSnapshot(tx),clock=turn(),p=await api.rpc(api.owner(a.actor),'maneuver-destination',{token:state.token.uuid,maximum:convertRange(5)});guard(tx,before,clock);movementValid(state.token,p);if(distanceAt(tokenOf(a.actor),{...state.token.toObject(),...p})>convertRange(5)+.01)throw Error('Поставьте пушку рядом с собой.');await state.effect.setFlag(ID,'artilleristCannon.carrier',null);await state.token.update(p,{nativeFlowCannonCommand:true});}
    else {if(!freeHand(a.actor)||distanceAt(tokenOf(a.actor),state.token)>convertRange(5)+.01)throw Error('Нужны свободная рука и крошечная пушка в пределах 5 футов.');await state.effect.setFlag(ID,'artilleristCannon.carrier',a.actor.uuid);await reconcileCannons();}
    await recordManagedSummon(state.token);tx.results.push({name:state.token.name,outcome:state.record.carrier?'Пушка поставлена':'Пушка в руке'});continue;
   }
@@ -185,7 +185,7 @@ export async function useCannon(tx,a,targets,api){
   if(detonate){const attack=cannonAttack(a,state,{detonate:true}),victims=canvas.scene.tokens.filter(t=>t.actor&&t.id!==state.token.id&&!cannonActor(t.actor)&&distanceAt(state.token,t)<=convertRange(20)+.01);await api.stage(tx,attack,victims,key+':detonate');await state.effect.delete();await syncManagedSummons();tx.results.push({name:state.token.name,outcome:'Пушка уничтожена взрывом'});continue;}
   const move=state.record.legs?await selected(tx,key+':mode',a,state.token.name,[{id:'activate',name:'Активировать'},{id:'move-activate',name:'Переместить до 15 футов и активировать'},{id:'move',name:'Только переместить до 15 футов'}],api.choose):'activate';if(!move)throw Error('Приказ отменён.');
   if(move!=='activate'){
-   tx.cannonMoves??={};const before=fingerprint(capture(tx.scope)),clock=turn(),p=tx.cannonMoves[state.token.id]??await api.rpc(api.owner(a.actor),'maneuver-destination',{token:state.token.uuid,maximum:convertRange(15),vertical:true});guard(tx,before,clock);movementValid(state.token,p);tx.cannonMoves[state.token.id]=clone(p);if(state.record.carrier)await state.effect.setFlag(ID,'artilleristCannon.carrier',null);await state.token.move({...p,action:'displace'},{nativeFlowCannonCommand:true,animate:true});await recordManagedSummon(state.token);
+   tx.cannonMoves??={};const before=guardSnapshot(tx),clock=turn(),p=tx.cannonMoves[state.token.id]??await api.rpc(api.owner(a.actor),'maneuver-destination',{token:state.token.uuid,maximum:convertRange(15),vertical:true});guard(tx,before,clock);movementValid(state.token,p);tx.cannonMoves[state.token.id]=clone(p);if(state.record.carrier)await state.effect.setFlag(ID,'artilleristCannon.carrier',null);await state.token.move({...p,action:'nativeFlowForced'},{nativeFlowCannonCommand:true,animate:true});await recordManagedSummon(state.token);
   }
   if(move!=='move')await activateCannon(tx,a,state,api,key);
  }

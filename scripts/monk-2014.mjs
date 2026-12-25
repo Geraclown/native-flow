@@ -1,5 +1,5 @@
 import {ID} from './rules.mjs';
-import {capture,fingerprint,turn} from './state.mjs';
+import {guardSnapshot,capture,fingerprint,turn} from './state.mjs';
 
 /** Exact installed 2014 features. Total character level never substitutes for monk level. */
 export const monkSources={
@@ -54,7 +54,7 @@ export async function resolveMonkUtility(tx,a,{choose,applyEffects,deleteEffects
  if(r.key==='stillness-of-mind'){
   const choices=a.actor.effects.filter(e=>e.active&&(e.statuses.has('charmed')||e.statuses.has('frightened')));
   if(!choices.length){tx.results.push({name:a.actor.name,outcome:'Нет действующего очарования или испуга'});return true;}
-  const scope=tx.scope??[a.actor.uuid],before=fingerprint(capture(scope)),expectedTurn=turn();
+  const scope=tx.scope??[a.actor.uuid],before=guardSnapshot(tx,capture(scope)),expectedTurn=turn();
   const selected=await choose(tx,'stillness-effect',a.actor,'Покой разума · завершить один эффект',choices.map(e=>({id:e.uuid,name:e.name,img:e.img})));
   if(expectedTurn!==turn()||fingerprint(capture(scope))!==before){const error=Error('Участник или ход изменился во время выбора Покоя разума.');error.nativeFlowConflict=true;throw error;}
   if(!selected)throw Error('Покой разума отменён. Действие не потрачено.');
@@ -75,9 +75,22 @@ export function perfectSelfPool(actor){
 let registered=false;
 export function registerMonkPassives(){
  if(registered)return;registered=true;
- const proto=CONFIG.ActiveEffect.documentClass.prototype;let cursor=proto,descriptor;
+ // In 5.x DAE wraps the same document getter using libWrapper. Replacing
+ // its locked property aborts the rest of the system's item migrations.
+ const onDocument=Number.parseInt(game.system.version,10)<6;
+ const proto=onDocument?CONFIG.ActiveEffect.documentClass.prototype:CONFIG.ActiveEffect.dataModels.base.prototype;
+ if(onDocument&&game.modules.get('lib-wrapper')?.active&&globalThis.libWrapper?.register){
+  globalThis.libWrapper.register(ID,'CONFIG.ActiveEffect.documentClass.prototype.isSuppressed',function(wrapped,...args){
+   return wrapped(...args)||monkPassiveSuppressed(this);
+  },'WRAPPER');
+  return;
+ }
+ let cursor=proto,descriptor;
  while(cursor&&!descriptor){descriptor=Object.getOwnPropertyDescriptor(cursor,'isSuppressed');cursor=Object.getPrototypeOf(cursor);}
- if(!descriptor?.get)throw Error('Native ActiveEffect suppression getter unavailable');
+ if(!descriptor?.get||Object.getOwnPropertyDescriptor(proto,'isSuppressed')?.configurable===false){
+  console.warn('Native Flow | Не удалось подключить проверку пассивных умений монаха к эффектам dnd5e.');
+  return;
+ }
  const original=descriptor.get;
- Object.defineProperty(proto,'isSuppressed',{configurable:true,get(){return monkPassiveSuppressed(this)||original.call(this);}});
+ Object.defineProperty(proto,'isSuppressed',{configurable:true,get(){return monkPassiveSuppressed(onDocument?this:this.parent)||original.call(this);}});
 }

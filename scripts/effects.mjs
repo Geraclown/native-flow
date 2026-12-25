@@ -67,11 +67,17 @@ export async function applyEffects(a,tx,targets,{extra,concentration,saved=false
    data.system??={};data.system.changes??=[];
    if(recipe.outlined)data.system.changes=data.system.changes.filter(c=>!(c.key==='system.traits.ci.value'&&c.value==='invisible'));
    if(recipe.blur)data.system.changes=data.system.changes.filter(c=>c.key!==`flags.${ID}.rollRules.grants.disadvantage.attack.all`);
+   if(recipe.ebonVampire)data.system.changes.push(change('system.attributes.hp.tempmax',10));
+   if(recipe.ebonWinter)for(const m of Object.keys(CONFIG.DND5E.movementTypes))if(actor.system.attributes.movement[m]>10)data.system.changes.push(change('system.attributes.movement.'+m,10,'downgrade'));
    if(recipe.hpBonusValue)data.system.changes.push(change('system.attributes.hp.tempmax',recipe.hpBonusValue));
    for(const [path,value] of Object.entries(recipe.rollRules??{}))if(rollRulePath(path))data.system.changes.push(change(`flags.${ID}.rollRules.${path}`,value,'override'));
    for(const type of recipe.vulnerabilities??[])data.system.changes.push(change('system.traits.dv.value',type));
    if(recipe.size)data.system.changes.push(change('system.traits.size',recipe.size,'override'));
-   if(recipe.acBonus)data.system.changes.push(change('system.attributes.ac.bonus',recipe.acBonus));
+   // Both the legacy flat calculation and a numeric dnd5e 6 override skip
+   // ac.bonus. Apply the modifier only once, after the derived AC is set.
+   if(recipe.acBonus)data.system.changes.push((actor.system.attributes.ac.calc==='flat'||Number.isFinite(actor.system.attributes.ac.override))
+    ?{...change('system.attributes.ac.value',recipe.acBonus),phase:'final'}
+    :change('system.attributes.ac.bonus',recipe.acBonus));
    if(recipe.concentrationBonus)data.system.changes.push(change('system.attributes.concentration.roll.bonus',recipe.concentrationBonus));
    if(recipe.acFormula)data.system.changes.push(change('system.attributes.ac.calcs','mage'));
    for(const [kind,value] of Object.entries(recipe.bonuses??{}))data.system.changes.push(change(kind==='save'?'system.rolls.ability.save.bonus':`system.rolls.${kind}.bonus`,value));
@@ -79,6 +85,8 @@ export async function applyEffects(a,tx,targets,{extra,concentration,saved=false
    if(recipe.rage)for(const type of ['bludgeoning','piercing','slashing'])data.system.changes.push(change('system.traits.dr.value',type));
    for(const type of recipe.resistances??[])data.system.changes.push(change('system.traits.dr.value',type));
    for(const status of recipe.immunities??[])data.system.changes.push(change('system.traits.ci.value',status));
+   if(recipe.adeptIce){data.name='Сковывающий лёд Раймы';data.img=a.img;}
+   if(recipe.adeptIce)data.system.changes.push({...change('system.attributes.movement.multiplier',0,'multiply'),phase:'initial'});
    if(recipe.speedMultiplier)data.system.changes.push({...change('system.attributes.movement.multiplier',recipe.speedMultiplier,'multiply'),phase:'initial'});
    for(const [ability,value] of Object.entries(recipe.saveBonuses??{}))data.system.changes.push(change(`system.abilities.${ability}.save.roll.bonus`,value));
    if(recipe.movementBonus)data.system.changes.push(change('system.attributes.movement.bonus',recipe.movementBonus));
@@ -98,7 +106,7 @@ export async function applyEffects(a,tx,targets,{extra,concentration,saved=false
    // Banishment owns its return/promotion deadline, so native duration deletion
    // must not race the decision to return a creature or leave it on its home plane.
    if(recipe.banishment)data.duration={value:null,units:'',expiry:null};
-   const key=`${identifier(effectSource)||effectSource.uuid}:${i}`;
+   const key=`${identifier(effectSource)||effectSource.uuid}:${i}`+(recipe.adeptIce?':ice':'')+(recipe.ebonRotAura?':aura':'');
    data.flags={...data.flags,[ID]:{managed:true,key,spellOrigin:effectSource===a.item?spellEffectOrigin(a):undefined,source:effectSource.uuid,sourceActor:a.actor.uuid,transaction:tx?.id,concentration:concentration?.uuid,recipe,metamagic:clone(a.item.getFlag(ID,'metamagic')),level,started:game.time.worldTime,seconds:recipe.seconds,sourceTurn:game.combat?`${game.combat.round}:${game.combat.turn}`:null},dnd5e:{...data.flags?.dnd5e,dependentOn:concentration?.uuid,scaling:a.item.getFlag('dnd5e','scaling')??0}};
    if(recipe.rage){const recent=actor.getFlag(ID,'rageRecent'),combat=combatFor(actor),qualified=recent&&(combat?recent.combat===combat.id:!recent.combat&&game.time.worldTime-recent.time<=6);data.flags[ID].rageState={ownEnds:0,expiresAfterEnds:combat&&onTurn(actor)?2:1,maintained:!!qualified,lastEnd:null,deadlineTime:game.time.worldTime+12};}
    // Replace a reapplication from the same source, retain other casters so their
@@ -275,6 +283,10 @@ async function doReconcileEffects(){
   if(ended.length)await deleteEffects(actor,ended.map(e=>e.id));
   const expired=actor.effects.filter(e=>{
    const f=e.flags[ID];if(!f?.managed)return false;
+   // A combat can be deleted without a final turnEnd. Only expire our
+   // short actions for that particular combat, including on reconnect.
+   const startCombat=e._source.start?.combat;
+   if(startCombat&&['disengage','dodge'].includes(f.commonAction)&&!game.combats.has(startCombat))return true;
    if(f.recipe?.rage&&rageMustEnd(actor,{effect:e,...f.recipe}))return true;
    // Foundry/dnd5e expire native timed effects themselves. Deleting on the same
    // clock update races dnd5e's asynchronous _onUpdate deletion. Keep our clock
@@ -315,6 +327,36 @@ export async function expireAtTurn(combat,previous){
  }
  await reconcileEffects();
 }
+// Count only the save change transferred by this very feature. An unrelated
+// bonus with the same value (e.g. a magic item) must continue to stack.
+const auraSaveKeys=new Set(['system.bonuses.abilities.save','system.rolls.ability.save.bonus']);
+const auraSavePath='system.bonuses.abilities.save';
+function currentAura(effect,wanted){
+ const f=effect.getFlag(ID,'aura');
+ if(!wanted||effect.disabled||wanted.value!==f.value||wanted.source!==f.source)return false;
+ if(wanted.aura.coverHalf&&!effect.statuses.has('coverHalf'))return false;
+ if(!wanted.aura.saveAbility)return true;
+ // A transferred world can still have a managed bonus written to the
+ // other dnd5e version's field. Checking the flags alone misses that.
+ const changes=effect.system.changes??[],c=changes[0];
+ return changes.length===1&&c.key===auraSavePath&&c.type==='add'&&Number(c.value)===wanted.value;
+}
+function nativeProtection(actor){
+ let bonus=0;
+ for(const item of actor.items){
+  if(identifier(item)!=='aura-of-protection')continue;
+  for(const effect of item.effects){
+   if(!effect.transfer||!effect.active||effect.type==='auraeffects.aura')continue;
+   for(const c of effect.system.changes??[]){
+    if(!auraSaveKeys.has(c.key)||c.type!=='add')continue;
+    const formula=String(c.value).replace(/\s/g,''),mod=actor.system.abilities.cha.mod;
+    if(formula==='@abilities.cha.mod')bonus+=mod;
+    else if(['max(@abilities.cha.mod,1)','max(1,@abilities.cha.mod)'].includes(formula))bonus+=Math.max(1,mod);
+   }
+  }
+ }
+ return bonus;
+}
 let auraTask,auraPresence=new Set();
 export function syncAuras(){if(!canvas.ready||isRestoring())return Promise.resolve();return auraTask??=(doSyncAuras().finally(()=>{auraTask=null;}));}
 async function doSyncAuras(){
@@ -340,6 +382,7 @@ async function doSyncAuras(){
   }
   for(const source of tokens){if(incapacitated(source.actor))continue;
    for(const item of source.actor.items){let aura=profile(item).aura;if(!aura)continue;
+    if(aura.ebonCircle&&!recipes(source.actor).some(r=>r.ebonCircle&&r.effect.getFlag(ID,'source')===item.uuid))continue;
     if(aura.selectedResistance){const manual=item.effects.find(e=>!e.disabled&&e.getFlag(ID,'foreignAura')),effect=manual??item.effects.find(e=>e.getFlag(ID,'foreignAura')?.disabled===false),types=(effect?.getFlag(ID,'foreignAura')?.system.changes??[]).filter(c=>c.key==='system.traits.dr.value'&&['acid','cold','fire','lightning','thunder'].includes(c.value)).map(c=>c.value);if(!types.length)continue;aura={...aura,resistances:types};}
     const level=source.actor.classes?.paladin?.system.levels??0,radius=level>=(aura.highLevel??Infinity)?aura.highRadius:aura.radius;
     for(const target of tokens){if(source.disposition*target.disposition<0||distanceAt(source,target)>convertRange(radius))continue;
@@ -359,11 +402,25 @@ async function doSyncAuras(){
    }
   }
   for(const actor of new Map(allTokens.map(t=>[t.actor.uuid,t.actor])).values()){
-   for(const effect of actor.effects.filter(e=>e.getFlag(ID,'aura'))){const f=effect.getFlag(ID,'aura'),wanted=desired.get(`${actor.uuid}:${f.id}`);if(!wanted||wanted.value!==f.value||wanted.source!==f.source||wanted.aura.coverHalf&&!effect.statuses.has('coverHalf'))await deleteEffects(actor,[effect.id]);}
+   // Compare full strengths before accounting for the owner's passive.
+   // A stronger ally supplies only the difference. Old full-value copies
+   // and duplicate managed records are removed on the first reconciliation.
+   const protectionKey=`${actor.uuid}:aura-of-protection`,protection=desired.get(protectionKey);
+   if(protection){
+    protection.value-=nativeProtection(actor);
+    if(!protection.value)desired.delete(protectionKey);
+   }
+   const kept=new Set(),stale=[];
+   for(const effect of actor.effects.filter(e=>e.getFlag(ID,'aura'))){
+    const f=effect.getFlag(ID,'aura'),wanted=desired.get(`${actor.uuid}:${f.id}`);
+    if(kept.has(f.id)||!currentAura(effect,wanted))stale.push(effect.id);
+    else kept.add(f.id);
+   }
+   if(stale.length)await deleteEffects(actor,stale);
    for(const want of [...desired.values()].filter(w=>w.actor===actor)){
-    if(actor.effects.some(e=>e.getFlag(ID,'aura')?.id===want.id))continue;
-    const changes=want.aura.coverHalf||want.aura.spellDamageResistance?[]:want.aura.saveAbility?[change('system.bonuses.abilities.save',want.value)]:want.aura.resistances?want.aura.resistances.map(t=>change('system.traits.dr.value',t)):[change('system.traits.ci.value',want.aura.immune)];
-    await actor.createEmbeddedDocuments('ActiveEffect',[{name:fromUuidSync(want.source).name,type:'base',img:fromUuidSync(want.source).img,transfer:false,statuses:want.aura.coverHalf?['coverHalf']:[],system:{changes},flags:{[ID]:{aura:{id:want.id,value:want.value,source:want.source,spellDamageResistance:!!want.aura.spellDamageResistance}}}}]);
+    if(kept.has(want.id))continue;
+    const changes=want.aura.coverHalf||want.aura.ebonCircle||want.aura.spellDamageResistance?[]:want.aura.saveAbility?[change(auraSavePath,want.value)]:want.aura.resistances?want.aura.resistances.map(t=>change('system.traits.dr.value',t)):[change('system.traits.ci.value',want.aura.immune)];
+    await actor.createEmbeddedDocuments('ActiveEffect',[{name:fromUuidSync(want.source).name,type:'base',img:fromUuidSync(want.source).img,transfer:false,statuses:want.aura.coverHalf?['coverHalf']:[],system:{changes},flags:{[ID]:{aura:{id:want.id,value:want.value,source:want.source,ebonCircle:!!want.aura.ebonCircle,spellDamageResistance:!!want.aura.spellDamageResistance}}}}]);
    }
    // Preserve the condition record while it is suppressed; restore on leaving the aura.
    for(const e of actor.effects.filter(e=>e.statuses.size)){

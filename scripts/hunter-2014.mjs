@@ -1,5 +1,5 @@
 import {ID} from './rules.mjs';
-import {capture,fingerprint,turn,onTurn,absent,incapacitated} from './state.mjs';
+import {guardSnapshot,capture,fingerprint,turn,onTurn,absent,incapacitated} from './state.mjs';
 import {distanceAt,convertRange} from './opportunity.mjs';
 import {rangeDistance,visible,validateRange} from './conditions.mjs';
 import {fogObscures} from './areas.mjs';
@@ -63,7 +63,7 @@ export async function hunterHit(tx,a,target,{applyEffects}){
  await applyEffects(a,tx,[target.actor],{extra:{featureSource:feature.uuid,replaceNative:true,hunterDefense:attackers,expiry:'currentEnd',seconds:6}});
 }
 async function choice(tx,key,actor,title,choices,choose){
- const before=fingerprint(capture(tx.scope)),clock=turn(),selected=await choose(tx,key,actor,title,choices);
+ const before=guardSnapshot(tx),clock=turn(),selected=await choose(tx,key,actor,title,choices);
  if(clock!==turn()||before!==fingerprint(capture(tx.scope))){const e=Error('Участник или ход изменился во время выбора Охотника.');e.nativeFlowConflict=true;throw e;}
  return selected;
 }

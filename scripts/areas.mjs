@@ -5,12 +5,12 @@ import {actors,clone,isRestoring,deleteEffects} from './state.mjs';
 import {spellEffectOrigin,profile,edition,identifier} from './library.mjs';
 import {convertRange,distanceAt} from './opportunity.mjs';
 import {durationSeconds,change} from './effects.mjs';
-import {visible} from './conditions.mjs';
+import {visible,deadActor} from './conditions.mjs';
 import {stoneOptions,validateStoneOptions,stonePlacement,stoneGeometry,syncStoneAreas} from './stone-wall.mjs';
 
 // Persistent geometry is derived from an effect on the caster. Its choices,
 // timers and event ledger therefore share the existing transaction/undo model.
-export const areaRule=a=>profile(a.item).area;
+export const areaRule=a=>a.flags?.[ID]?.mechanics?.area??profile(a.item).area;
 const px=feet=>convertRange(feet)/canvas.scene.grid.distance*canvas.scene.grid.size;
 const sourceToken=a=>a.getUsageToken()??canvas.scene.tokens.find(t=>t.actor?.uuid===a.actor.uuid);
 const live=e=>e.active&&!e.duration.expired&&(!e.getFlag(ID,'concentration')||fromUuidSync(e.getFlag(ID,'concentration'),{strict:false}))&&!(durationSeconds(e.duration)===null&&e.getFlag(ID,'seconds')&&game.time.worldTime-e.getFlag(ID,'started')>=e.getFlag(ID,'seconds'));
@@ -63,7 +63,7 @@ export async function areaOptions(a){
  if(rule.kind==='environment')return environmentOptions(a);
  if(rule.kind==='stoneWall')return stoneOptions(a);
  if(rule.kind==='web')return webOptions(a);
- if(['spikes','gust','fog','grease','entangle'].includes(rule.kind))return {};
+ if(['spikes','gust','fog','grease','entangle','adeptStorm'].includes(rule.kind))return {};
  const token=sourceToken(a);if(!token)throw new Error('Выберите токен заклинателя.');
  const guardians=rule.kind==='guardians';
  const choices=canvas.scene.tokens.filter(t=>t.actor&&t.id!==token.id&&(!t.hidden||game.user.isGM)&&visible(token,t));
@@ -104,6 +104,9 @@ function normalGeometry(a,data,config){
  else if(rule.kind==='gust'){
   if(s.type!=='line'||!Number.isFinite(s.rotation))throw new Error('Порыв ветра: разместите линию от своего токена.');
   const size=canvas.scene.grid.size;Object.assign(s,{x:source._source.x+source.width*size/2,y:source._source.y+source.height*size/2,length:px(60),width:px(10)});
+ }else if(rule.kind==='adeptStorm'){
+  if(s.type!=='circle'||Math.abs(s.radius-px(20))>1)throw new Error('Сфера бури требует радиус 20 футов.');
+  return [{shapes,elevation:{bottom:elevation-convertRange(20),top:elevation+convertRange(20)},levels:[source._source.level],restriction:{enabled:false}}];
  }else if(rule.kind==='spikes'){
   if(s.type!=='circle'||Math.abs(s.radius-px(20))>1)throw new Error('Поросль шипов: нужен круг радиусом 20 футов.');
  }else if(config.form==='ring'){
@@ -115,14 +118,14 @@ function normalGeometry(a,data,config){
 }
 export async function createArea(a,tx,config={}){
  validateAreaOptions(a,config);const rule=areaRule(a),token=sourceToken(a),seconds=rule.kind==='environment'?validateEnvironment(a,config).seconds:durationSeconds(a.duration)||rule.seconds;
- const area={scene:canvas.scene.id,token:token.uuid,activity:a.uuid,itemData:a.item.toObject(),kind:rule.kind,edition:edition(a.item),geometry:normalGeometry(a,tx.area,config),excluded:[token.uuid,...(config.excluded??[])],damageType:config.damageType??rule.damageType,side:config.side??'left',level:Number(a.item.system.level||0)+Number(a.item.getFlag('dnd5e','scaling')||0),dc:a.item.system.activities.contents.find(x=>x.type==='save')?.save.dc.value??a.actor.system.attributes.spell.dc,ledger:{},spellImmune:[...(tx.spellImmunities??[])]};
+ const area={scene:canvas.scene.id,token:token.uuid,activity:a.uuid,itemData:a.item.toObject(),kind:rule.kind,edition:edition(a.item),geometry:normalGeometry(a,tx.area,config),excluded:[token.uuid,...(config.excluded??[])],damageType:config.damageType??rule.damageType,side:config.side??'left',level:Number(a.item.system.level||0)+Number(a.item.getFlag('dnd5e','scaling')||0),dc:a.save?.dc?.value??a.item.system.activities.contents.find(x=>x.type==='save')?.save.dc.value??a.actor.system.attributes.spell.dc,ledger:{},spellImmune:[...(tx.spellImmunities??[])]};
  if(rule.kind==='gust'){area.anchor={x:token._source.x,y:token._source.y,elevation:token._source.elevation};if(game.combat?.started)area.castTurn=`${game.combat.id}:${game.combat.round}:${game.combat.turn}`;}
  if(rule.kind==='stoneWall'){area.thickness=config.thickness??6;area.bridge=config.form==='bridge';area.panels=area.geometry.map(()=>({hp:area.thickness*30}));}
  initializeWeb(area,config);
  if(rule.kind==='environment')area.environment={...validateEnvironment(a,config),effect:config.effect,change:config.change};
  tx.areaKind=rule.kind;
  const key=`${a.item.system.identifier}:area`,old=a.actor.effects.filter(e=>e.getFlag(ID,'key')===key&&e.getFlag(ID,'source')===a.item.uuid);if(old.length)await deleteEffects(a.actor,old.map(e=>e.id));
- const [effect]=await a.actor.createEmbeddedDocuments('ActiveEffect',[{name:a.item.name,img:a.item.img,type:'base',transfer:false,start:ActiveEffect.implementation.getEffectStart(),duration:{value:seconds,units:'seconds',expiry:'turnStart'},system:{changes:[]},flags:{[ID]:{managed:true,key,spellOrigin:spellEffectOrigin(a),source:a.item.uuid,sourceActor:a.actor.uuid,transaction:tx.id,concentration:tx.concentration,recipe:{area},started:game.time.worldTime,seconds,level:area.level},dnd5e:{dependentOn:tx.concentration}}}]);
+ const [effect]=await a.actor.createEmbeddedDocuments('ActiveEffect',[{name:rule.kind==='adeptStorm'?a.name:a.item.name,img:rule.kind==='adeptStorm'?a.img:a.item.img,type:'base',transfer:false,start:ActiveEffect.implementation.getEffectStart(),duration:{value:seconds,units:'seconds',expiry:'turnStart'},system:{changes:[]},flags:{[ID]:{managed:true,key,spellOrigin:spellEffectOrigin(a),source:a.item.uuid,sourceActor:a.actor.uuid,transaction:tx.id,concentration:tx.concentration,recipe:{area},started:game.time.worldTime,seconds,level:area.level},dnd5e:{dependentOn:tx.concentration}}}]);
  await syncAreas();return {effect,...area};
 }
 function geometries(area,sourcePosition){
@@ -162,14 +165,14 @@ export async function redirectWind(area,geometry){
  await syncAreas();
 }
 export function registerWindMovement(){
- Hooks.once('init',()=>{
+ {
   const TokenClass=CONFIG.Token.objectClass,base=TokenClass.prototype._getMovementCostFunction;
   TokenClass.prototype._getMovementCostFunction=function(options){
    const calculate=base.call(this,options),winds=canvas.ready?activeAreas().filter(a=>a.kind==='gust').map(area=>({area,regions:areaRegions(area)})):[];
    if(!winds.length)return calculate;
    return (from,to,distance,segment)=>{
     const cost=calculate?.(from,to,distance,segment)??distance;
-    if(!distance||segment.teleport||segment.actionConfig?.teleport||['displace','fall','catForce'].includes(segment.action))return cost;
+    if(!distance||segment.teleport||segment.actionConfig?.teleport||['displace','fall','catForce','nativeFlowForced'].includes(segment.action))return cost;
     const point=o=>canvas.grid.isGridless?{...o,elevation:o.elevation??0}:canvas.grid.getCenterPoint(o),a=point(from),b=point(to);
     let portion=0;
     for(let n=0;n<16;n++){
@@ -179,10 +182,10 @@ export function registerWindMovement(){
     return cost+distance*portion;
    };
   };
- });
+ }
 }
 export function areaContainsToken(area,token,{position,sourcePosition,hot=false,regions}={}){
- if(nonCreatureSpellObject(token.actor)||area.kind==='guardians'&&token.actor?.getFlag(ID,'artilleristCannon'))return false;
+ if(deadActor(token.actor)||nonCreatureSpellObject(token.actor)||area.kind==='guardians'&&token.actor?.getFlag(ID,'artilleristCannon'))return false;
  if(area.spellImmune?.includes(token.actor?.uuid))return false;
  if(token.actor?.getFlag(ID,'banishment')?.scene===token.parent.id)return false;
  if(['guardians','gust'].includes(area.kind)&&area.excluded.includes(token.uuid))return false;
@@ -203,7 +206,7 @@ export function areaPath(area,token,path,{sourcePosition}={}){
  const rivals=activeAreas().filter(other=>stronger(other,area)).map(other=>({other,regions:areaRegions(other)}));
  const inside=p=>areaContainsToken(area,token,{position:p,sourcePosition,regions})&&!rivals.some(({other,regions})=>areaContainsToken(other,token,{position:sourcePosition?undefined:p,regions}));
  for(let k=1;k<path.length;k++){
-  const a=path[k-1],b=path[k],teleport=!!b.teleport||b.action!=='displace'&&CONFIG.Token.movement.actions[b.action]?.teleport;
+  const a=path[k-1],b=path[k],teleport=b.teleport??CONFIG.Token.movement.actions[b.action]?.teleport;
   if(teleport){if(!inside(a)&&inside(b))entered=true;continue;}
   const physical=Math.hypot(b.x-a.x,b.y-a.y,((b.elevation??0)-(a.elevation??0))/canvas.scene.grid.distance*canvas.scene.grid.size);
   if(!physical)continue;
@@ -224,7 +227,7 @@ export function movementAreaEvents(token,move){
  for(const area of activeAreas()){
   if(area.kind==='environment')continue;
   if(['stoneWall','fog','entangle'].includes(area.kind)||!webEntryAllowed(area,token))continue;
-  if(['gust','flamingSphere'].includes(area.kind))continue; // These have turn triggers, not entry damage. Sphere ramming is a command.
+  if(['gust','flamingSphere','adeptStorm','adeptRubble'].includes(area.kind))continue; // These have turn triggers, not entry damage. Sphere ramming is a command.
   if(area.kind==='guardians'&&area.token===token.uuid){
    if(area.edition!=='2024')continue;
    for(const target of canvas.scene.tokens.filter(t=>t.actor&&!area.excluded.includes(t.uuid))){
@@ -254,11 +257,11 @@ export function turnAreaEvents(combat,previous,phase){
  const c=phase==='end'?combat.combatants.get(previous?.id):combat.combatant,event=phase==='end'?previous?.key:`${combat.round}:${combat.turn}`;
  if(!c?.actor||!event)return [];
  const token=c.token??canvas.scene.tokens.find(t=>t.actor?.uuid===c.actor.uuid);if(!token)return [];
- const events=activeAreas().filter(a=>['fireWall','grease','flamingSphere'].includes(a.kind)?phase==='end':a.kind==='web'?phase==='start':['guardians','gust'].includes(a.kind)&&phase===(a.edition==='2024'?'end':'start')).filter(a=>areaContainsToken(a,token,{hot:a.kind==='fireWall'})).map(a=>({area:a.effect.uuid,target:token.uuid,reason:phase,key:`turn:${combat.id}:${event}:${phase}`,turn:`${combat.id}:${event}`}));
+ const events=activeAreas().filter(a=>['fireWall','grease','flamingSphere','adeptStorm'].includes(a.kind)?phase==='end':a.kind==='web'?phase==='start':['guardians','gust'].includes(a.kind)&&phase===(a.edition==='2024'?'end':'start')).filter(a=>areaContainsToken(a,token,{hot:a.kind==='fireWall'})).map(a=>({area:a.effect.uuid,target:token.uuid,reason:phase,key:`turn:${combat.id}:${event}:${phase}`,turn:`${combat.id}:${event}`}));
  if(phase==='start')for(const a of activeAreas().filter(a=>a.kind==='web'&&webFireContains(a,token)))events.unshift({area:a.effect.uuid,target:token.uuid,reason:'webFire',key:`turn:${combat.id}:${event}:webFire`,turn:`${combat.id}:${event}`});return events;
 }
 export async function acceptAreaEvent(event){
- const area=activeAreas().find(a=>a.effect.uuid===event.area),target=fromUuidSync(event.target,{strict:false});if(!area||!target?.actor)return null;
+ const area=activeAreas().find(a=>a.effect.uuid===event.area),target=fromUuidSync(event.target,{strict:false});if(!area||!target?.actor||deadActor(target.actor))return null;
  if(event.reason!=='distance'&&activeAreas().some(other=>stronger(other,area)&&(event.reason!=='webFire'||webFireContains(other,target))&&areaContainsToken(other,target,{hot:event.reason==='end'&&other.kind==='fireWall'})))return null;
  const ledger=area.ledger??{},record=ledger[target.id]??{seen:[],distance:0};
  if(record.seen.includes(event.key))return null;
@@ -281,7 +284,7 @@ async function doSync(){
   desired.add(area.effect.uuid);
   if(area.kind==='stoneWall'){stoneRegions.add(area.effect.uuid);continue;}
   const geometry=geometries(area);if(area.kind==='fireWall')geometry.push(...areaRegions(area,{hot:true}).map(r=>({shapes:r.toObject().shapes,elevation:r.toObject().elevation,levels:r.toObject().levels,restriction:{enabled:false}})));
-  const data=geometry.map((d,index)=>({...d,name:area.effect.name+(index?(area.kind==='web'?' · слой '+(index+1):' · горячая сторона'):''),color:area.kind==='web'?'#b8bac5':area.kind==='entangle'?'#5c9748':area.kind==='fog'?'#9ca8af':area.kind==='grease'?'#a1a462':area.kind==='spikes'?'#6d973c':area.kind==='guardians'?'#dfc26f':index?'#9f442e':'#ec632d',visibility:CONST.REGION_VISIBILITY.ALWAYS,highlightMode:'coverage',flags:{[ID]:{persistentArea:area.effect.uuid,index}},behaviors:['spikes','grease','web','entangle'].includes(area.kind)?[{type:'dnd5e.difficultTerrain',system:{magical:true,types:[],ignoredDispositions:[]}}]:[]}));
+  const data=geometry.map((d,index)=>({...d,name:area.effect.name+(index?(area.kind==='web'?' · слой '+(index+1):' · горячая сторона'):''),color:area.kind==='adeptStorm'?'#8497e4':area.kind==='adeptRubble'?'#bf9056':area.kind==='web'?'#b8bac5':area.kind==='entangle'?'#5c9748':area.kind==='fog'?'#9ca8af':area.kind==='grease'?'#a1a462':area.kind==='spikes'?'#6d973c':area.kind==='guardians'?'#dfc26f':index?'#9f442e':'#ec632d',visibility:CONST.REGION_VISIBILITY.ALWAYS,highlightMode:'coverage',flags:{[ID]:{persistentArea:area.effect.uuid,index}},behaviors:['spikes','grease','web','entangle','adeptStorm','adeptRubble'].includes(area.kind)?[{type:'dnd5e.difficultTerrain',system:{magical:true,types:[],ignoredDispositions:[]}}]:[]}));
   for(const [index,d] of data.entries()){
    desiredRegions.add(area.effect.uuid+':'+index);
    const old=canvas.scene.regions.find(r=>r.getFlag(ID,'persistentArea')===area.effect.uuid&&r.getFlag(ID,'index')===index);

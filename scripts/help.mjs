@@ -1,7 +1,7 @@
 import {nonCreatureSpellObject} from './spell-objects.mjs';
 import {cannonActor} from './artillerist.mjs';
 import {ID} from './rules.mjs';
-import {capture,fingerprint,turn,actors,incapacitated,combatFor} from './state.mjs';
+import {guardSnapshot,capture,fingerprint,turn,actors,incapacitated,combatFor} from './state.mjs';
 import {edition} from './library.mjs';
 import {distanceAt,convertRange} from './opportunity.mjs';
 import {gm,rpc} from './transport.mjs';
@@ -12,7 +12,7 @@ export function helpCreature(actor){const link=actor?.token?.getFlag(ID,'managed
 export function helpEdition(actor){const origin=actor.flags?.dnd5e?.summon?.origin&&fromUuidSync(actor.flags.dnd5e.summon.origin,{strict:false});return edition(origin??actor.itemTypes.class[0]??{system:actor.system});}
 const friendly=(a,b)=>a&&b&&a.actor?.uuid!==b.actor?.uuid&&a.disposition===b.disposition;
 function guard(tx,before,clock){if(clock!==turn()||before!==fingerprint(capture(tx.scope))){const error=Error('Участники изменились во время выбора помощи.');error.nativeFlowConflict=true;throw error;}}
-async function selected(tx,key,actor,title,rows,choose){const before=fingerprint(capture(tx.scope)),clock=turn(),value=await choose(tx,key,actor,title,rows);guard(tx,before,clock);if(!rows.some(r=>r.id===value))throw Error('Помощь отменена.');return value;}
+async function selected(tx,key,actor,title,rows,choose){const before=guardSnapshot(tx),clock=turn(),value=await choose(tx,key,actor,title,rows);guard(tx,before,clock);if(!rows.some(r=>r.id===value))throw Error('Помощь отменена.');return value;}
 export function helpChecks(actor,legacy=false,ally=null){
  const rows=Object.entries(actor.system.skills).filter(([,v])=>legacy||v.value>=1).map(([id])=>({id:'skill:'+id,name:game.i18n.localize(CONFIG.DND5E.skills[id].label)}));
  const tools=new Set([...Object.keys(actor.system.tools),...(legacy?Object.keys(ally?.system.tools??{}):[])]);
@@ -39,7 +39,7 @@ export async function performHelp(tx,actor,{choose}){
  const check=await selected(tx,'help:check',actor,legacy?'Какой проверке помочь':'Выберите свой освоенный навык или инструмент',checks,choose),[kind,key]=check.split(':');
  // Neither edition lets software infer that two creatures can perform a
  // fictional task together. Preserve the rules' explicit GM adjudication.
- const before=fingerprint(capture(tx.scope)),clock=turn(),accepted=await rpc(gm(),'choose',{actor:actor.uuid,title:`Помощь проверке · ${actor.name} → ${ally.name}`,choices:[{id:'allow',name:'Совместная задача возможна',detail:checks.find(r=>r.id===check).name+' · достаточно близко для словесной или физической помощи'}]});guard(tx,before,clock);if(accepted!=='allow')throw Error('Мастер не подтвердил возможность помочь этой задаче.');
+ const before=guardSnapshot(tx),clock=turn(),accepted=await rpc(gm(),'choose',{actor:actor.uuid,title:`Помощь проверке · ${actor.name} → ${ally.name}`,choices:[{id:'allow',name:'Совместная задача возможна',detail:checks.find(r=>r.id===check).name+' · достаточно близко для словесной или физической помощи'}]});guard(tx,before,clock);if(accepted!=='allow')throw Error('Мастер не подтвердил возможность помочь этой задаче.');
  if(!legacy&&!helpChecks(actor).some(r=>r.id===check))throw Error('В редакции 2024 нужно владеть выбранным навыком или инструментом.');
  await helpEffect(ally.actor,actor,{helpCheck:{kind,key}});tx.results.push({name:ally.name,outcome:'Преимущество на следующую подходящую проверку'});
 }

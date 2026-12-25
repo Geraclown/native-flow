@@ -1,3 +1,8 @@
+import {panelOnly,modeHint,useNative} from './runtime.mjs';
+import {costHint,explainActivity,explainRules,markIssues} from './inspection.mjs';
+import {effectStrip,bindEffects} from './effect-strip.mjs';
+import {talentKey,talentCost,talentVisible,talentUsable,adeptMeter,breakableEffects} from './talents.mjs';
+import {ebonVisible} from './ebon-blade.mjs';
 import {sleepingNearby} from './sleep.mjs';
 import { ID, support, escapeHTML as esc } from "./rules.mjs";
 import {armorerActivityVisible} from './armorer.mjs';
@@ -5,7 +10,7 @@ import { useActivity, conflicts, conflictWarning } from "./facade.mjs";
 import { isPicking } from "./targeting.mjs";
 
 import {configureAutomation,automationProfile,inspectActor} from './facade.mjs';
-import {primaryActivity,mechanism,proxySource,coverage} from './facade.mjs';
+import {primaryActivity,mechanism,proxySource} from './facade.mjs';
 import {mountAvailable,mountReady} from './mounted.mjs';
 import {COMMON_ACTIONS,commonAction,commonCost,commonBudget,bonusCommonKinds} from './facade.mjs';
 import {canSpend,actionCost,economy,remainingMovement,combatFor} from './facade.mjs';
@@ -38,11 +43,12 @@ function updateLayout(actor, change) {
   }).catch(error => ui.notifications.error("Не удалось сохранить раскладку. " + error.message));
   return writes;
 }
-const defaults={size:44,columns:12,locked:false,hideUnavailable:false,x:null,y:null,width:null,height:null};
+const defaults={size:44,columns:12,locked:false,hideUnavailable:false,showEffects:true,x:null,y:null,width:null,height:null};
 const prefs=()=>({...defaults,...game.settings.get(ID,"panelLayout")});
 const save=patch=>game.settings.set(ID,"panelLayout",{...prefs(),...patch});
-const label=a=>a.item.system.activities.size===1?a.item.name:`${a.item.name} · ${a.name}`;
-const activation=a=>bonusDrink(a)?"Бонусное действие, если пить самому":a.labels?.activation||game.i18n.localize(CONFIG.DND5E.activityActivationTypes[a.activation.type]?.label??"Особое");
+const label=a=>talentKey(a)?a.name:a.item.system.activities.size===1?resourceLabel(a.item):`${resourceLabel(a.item)} · ${a.name}`;
+const panelCost=a=>panelOnly()?a.activation?.type:actionCost(a);
+const activation=a=>!panelOnly()&&bonusDrink(a)?"Бонусное действие, если пить самому":a.labels?.activation||game.i18n.localize(CONFIG.DND5E.activityActivationTypes[a.activation.type]?.label??"Особое");
 
 function selectedActor(){
   const ts=canvas.tokens?.controlled??[];
@@ -53,10 +59,21 @@ function laterHide(){clearTimeout(timer);timer=setTimeout(hideTip,220);}
 async function showTip(a,slot){
   if(busy||editing||isPicking())return;
   hideTip();const version=tipVersion;
-  const html=await foundry.applications.ux.TextEditor.implementation.enrichHTML(a.description?.value||a.item.system.description?.value||"Описание не заполнено в dnd5e.",{secrets:a.item.isOwner,rollData:a.getRollData(),relativeTo:a.item});
+  const cost=talentCost(a),desc=a.description?.value||a.flags?.[ID]?.talentTip||a.item.system.description?.value||"Описание не заполнено в dnd5e.";
+  const html=await foundry.applications.ux.TextEditor.implementation.enrichHTML(cost?desc.replace(/^(<p>)?(?:\d+ Ци · )?/i,(_,p)=>(p??'')+cost+' Ци · '):desc,{secrets:a.item.isOwner,rollData:a.getRollData(),relativeTo:a.item});
   if(version!==tipVersion||!slot.isConnected)return;
   tip=document.createElement("aside");tip.id="native-flow-tooltip";tip.setAttribute("role","tooltip");
-  tip.innerHTML=`<header><img src="${esc(a.item.img||a.img)}" alt=""><div><strong>${esc(label(a))}</strong><small>${esc(activation(a))}</small></div></header><div class="nf-tip-stats">${[a.labels?.range,...(a.labels?.damage??[]).map(d=>d.label||d.formula)].filter(Boolean).map(s=>`<span>${esc(s)}</span>`).join("")}</div><div class="nf-tip-description">${html}</div><footer><span>${esc(coverage(a.item).status==='review'?"Частично: "+coverage(a.item).issues.join("; "):"Базовые этапы: "+coverage(a.item).mechanism+". Особые условия описания требуют проверки.")}</span><button type="button">Открыть в dnd5e</button>${game.user.isGM?'<button type="button" data-automation>Автоматизация</button>':''}</footer>`;
+  const disabled=slot.querySelector('button').getAttribute('aria-disabled')==='true';
+  const reason=explainActivity(a,disabled,awaitingAction(a.actor)),info=explainRules(a.item);
+  const modeText=panelOnly()?modeHint():info.issues.length?'Частично · '+info.issues.join(' · '):'Механика · '+info.mechanism;
+  tip.innerHTML=`<header><img src="${esc(talentKey(a)?a.img:a.item.img||a.img)}" alt=""><div><strong>${esc(label(a))}</strong><small>${esc(activation(a))}</small></div></header>${reason?`<div role="status" class="nf-tip-why ${disabled?'nf-tip-blocked':''}">${esc(reason)}</div>`:""}<div class="nf-tip-stats">${[a.labels?.range,...(a.labels?.damage??[]).map(d=>d.label||d.formula)].filter(Boolean).map(s=>`<span>${esc(s)}</span>`).join("")}</div><div class="nf-tip-description">${html}</div><footer><span>${esc(modeText)}</span><button type="button">Открыть в dnd5e</button>${game.user.isGM&&!panelOnly()?'<button type="button" data-automation>Автоматизация</button>':''}</footer>`;
+  // Keep short numeric labels together without preventing long passages from wrapping.
+  for (const span of tip.querySelectorAll(".nf-tip-description :is(strong,b)")) {
+    const value = span.textContent.trim();
+    if (value.length <= 20 && /^\d+(?:[.,]\d+)?(?:-\p{L}+)?(?:\s+\p{L}+){1,2}\.?$/u.test(value)) {
+      span.classList.add("nf-tip-amount");
+    }
+  }
   tip.querySelector("button").onclick=()=>{hideTip();a.item.sheet.render(true);};
   tip.querySelector('[data-automation]')?.addEventListener('click',()=>{hideTip();configureAutomation(a.item).catch(e=>ui.notifications.warn(e.message));});
   tip.onpointerenter=()=>clearTimeout(timer);tip.onpointerleave=laterHide;
@@ -196,29 +213,43 @@ function actorActivities(actor) {
   return [...actor.items].filter(readySpell).flatMap(item => {
     const activities = [...(item.system.activities ?? [])];
     if (!activities.length) return [];
+    if(panelOnly())return activities.filter(a=>a.visible!==false&&!a.isRider);
     const primary = primaryActivity(item);
-    return activities.filter(a => armorerActivityVisible(a) && a.visible !== false &&
+    return activities.filter(a => ebonVisible(a) && armorerActivityVisible(a) && talentVisible(a) && a.visible !== false &&
       (a.flags?.[ID]?.independentActivity || !primary || a.id === primary.id));
   }).sort((a, b) => (a.item.sort - b.item.sort) || (a.sort - b.sort));
 }
 function usable(actor, activity) {
+  if(panelOnly())return !!activity.canUse;
+  if(talentKey(activity)==='will')return talentUsable(activity);
+  if(!talentUsable(activity))return false;
   const options = {
     attack: !!mechanism(activity.item).replaceAttack || (activity.type === "attack" && activity.item.type === "weapon"),
-    unarmed: identifier(activity.item) === "unarmed-strike", weapon: activity.item, magic: magicAction(activity)
+    unarmed: identifier(activity.item) === "unarmed-strike", weapon: activity.item, activity, magic: magicAction(activity)
   };
-  return activity.canUse && (canSpend(actor,actionCost(activity),options) ||
+  return activity.canUse && (canSpend(actor,panelCost(activity),options) ||
     (bonusDrink(activity) && activity.target?.affects?.type==="creature" && canSpend(actor,"action",options)));
 }
 const pendingStates = new Set(["queued","running","awaiting_rolls","awaiting_choice","waiting_stages","undoing","correcting"]);
 function awaitingAction(actor) {
-  return busy || isPicking() || game.messages.some(m => m.getFlag(ID,"actorUuid") === actor.uuid && pendingStates.has(m.getFlag(ID,"state")));
+  return busy || isPicking() || !panelOnly()&&game.messages.some(m => m.getFlag(ID,"actorUuid") === actor.uuid && pendingStates.has(m.getFlag(ID,"state")));
 }
 function unavailable(actor, a, pending, conflict) {
-  return pending || !usable(actor, a) || (conflict && support(a).automated);
+  return pending || !usable(actor, a) || (!panelOnly() && conflict && support(a).automated);
 }
 async function activate(actor, a) {
   if (editing || selectedActor()?.uuid !== actor.uuid || !readySpell(a.item)) return;
-  if (unavailable(actor, a, awaitingAction(actor), conflicts().length)) return;
+  if (unavailable(actor, a, awaitingAction(actor), conflicts().length)) {
+    const why=explainActivity(a,true,awaitingAction(actor));
+    if(why)ui.notifications.info(esc(why));
+    return;
+  }
+  if(panelOnly()){
+    hideTip();busy=true;renderPanel();
+    try{return await useNative(a.uuid)}
+    catch(error){ui.notifications.warn(esc(error.message))}
+    finally{busy=false;renderPanel()}
+  }
   hideTip();
   const trigger = !a.flags?.[ID]?.independentActivity && automationProfile(a.item)?.trigger;
   if (trigger === "hit") return ui.notifications.info("Эта способность предлагается после попадания атакой.");
@@ -317,7 +348,7 @@ function bindSheetDrop(actor, all) {
     const target = event.target.closest(".nf-slot");
     const targetKey = target?.closest("[data-section]")?.dataset.section === section ? target.dataset.key : null;
     const available = matches.some(a => !prefs().hideUnavailable || usable(actor, a));
-    if (group !== "all" && !matches.some(a => actionCost(a) === group)) group = "all";
+    if (group !== "all" && !matches.some(a => panelCost(a) === group)) group = "all";
     if (search && !matches.some(a => label(a).toLocaleLowerCase().includes(search.toLocaleLowerCase()))) search = "";
     if (section === "spells" && level !== "all" && !matches.some(a => spellLevel(a) === Number(level))) level = "all";
     capture = null;
@@ -352,13 +383,13 @@ function renderLibrary(actor, all, visible, layout, pending, conflict, locked) {
   function tile(a) {
     const key = activityKey(a), chord = byActivity.get(key), name = label(a);
     const blocked = unavailable(actor, a, pending, conflict);
-    const automatic = support(a).automated;
-    const mark = a.item.type === "spell" ? levels[spellLevel(a)] : automatic ? "" : "↗";
+    const automatic = !panelOnly()&&support(a).automated;
+    const mark = !panelOnly()&&talentCost(a) ? `${talentCost(a)} Ци` : a.item.type === "spell" ? levels[spellLevel(a)] : automatic ? "" : "↗";
     const title = chord ? `${name} (${shortcutLabel(chord)})` : name;
     return `<div class="nf-slot" data-activity="${esc(a.uuid)}" data-key="${esc(key)}" draggable="${editing}">
-      <button type="button" class="nf-use nf-${esc(actionCost(a))} ${automatic ? "nf-auto" : "nf-native"}" data-uuid="${esc(a.uuid)}" aria-label="${esc(title)}"
-        ${editing ? `aria-pressed="${capture === key}" title="${esc(title)}"` : blocked ? "disabled" : ""}>
-        <img src="${esc(a.item.img || a.img)}" draggable="false" alt="">${chord ? `<kbd>${esc(shortcutLabel(chord))}</kbd>` : ""}${mark ? `<span class="nf-slot-mark" aria-hidden="true">${esc(mark)}</span>` : ""}
+      <button type="button" class="nf-use nf-${esc(panelCost(a))} ${automatic ? "nf-auto" : "nf-native"}" data-uuid="${esc(a.uuid)}" aria-label="${esc(title)}"
+        ${editing ? `aria-pressed="${capture === key}" title="${esc(title)}"` : blocked ? 'aria-disabled="true"' : ""}>
+        <img src="${esc(talentKey(a)?a.img:a.item.img || a.img)}" draggable="false" alt="">${chord ? `<kbd>${esc(shortcutLabel(chord))}</kbd>` : ""}${mark ? `<span class="nf-slot-mark" aria-hidden="true">${esc(mark)}</span>` : ""}
       </button></div>`;
   }
   const spellLevels = new Set(all.filter(a => a.item.type === "spell").map(spellLevel));
@@ -519,13 +550,14 @@ function bindLibrary(actor, all) {
   }
 }
 function commonEntries(actor,known) {
+  if(panelOnly())return [];
   if(proxySource(actor))return [];
   const contextual = {
     mount:()=>mountAvailable(actor),wake:()=>sleepingNearby(actor).length,
     reveal:()=>actor.effects.some(e=>e.active&&e.getFlag(ID,"recipe")?.hidden),
     "redirect-wind":()=>actor.effects.some(e=>e.active&&e.getFlag(ID,"recipe")?.area?.kind==="gust"),
     escape:()=>actor.effects.some(e=>e.active&&e.getFlag(ID,"recipe")?.grapple),
-    "break-effect":()=>actor.effects.some(e=>e.active&&e.getFlag(ID,"recipe")?.breakAction)
+    "break-effect":()=>breakableEffects(actor).length>0
   };
   const bonus=bonusCommonKinds(actor);
   const entries=[];
@@ -541,7 +573,7 @@ function commonEntries(actor,known) {
     const kinds=[...(grant.dash?["dash"]:[]),...(grant.disengage?["disengage"]:[]),...(grant.dodge?["dodge"]:[])];
     const short=kinds.map(k=>COMMON_ACTIONS.find(entry=>entry.id===k).name).join(" + ");
     const paid=a.consumption.targets.some(t=>t.type==="itemUses"&&Number(t.value)>0);
-    entries.push({key:"common:"+activityKey(a),id:kinds[0],activity:a,cost:actionCost(a),name:short+(paid?(identifier(a.item)==="monks-focus"?" · дух":" · ци"):" · Б"),
+    entries.push({key:"common:"+activityKey(a),id:kinds[0],activity:a,cost:panelCost(a),name:short+(paid?(identifier(a.item)==="monks-focus"?" · дух":" · ци"):" · Б"),
       icon:COMMON_ACTIONS.find(entry=>entry.id===kinds[0]).icon,hint:label(a)});
   }
   return entries;
@@ -560,9 +592,10 @@ function runCommon(actor,entry){
 function commonBar(actor,entries,layout,pending){
   const shortcuts=new Map(Object.entries(layout.shortcuts??{}).map(([chord,key])=>[key,chord]));
   const buttons=entries.map(entry=>{
+    const why=!editing&&blockedCommon(actor,entry,pending)?(pending?"Завершите текущее действие.":entry.activity?explainActivity(entry.activity,true,pending):entry.id==="mount"?"Нет доступного ездового животного.":costHint(actor,entry.cost)):"";
     const key=esc(entry.key),hidden=layout.hiddenActivities?.includes(entry.key),chord=shortcuts.get(entry.key);
     const toggle=editing?`<input type="checkbox" data-show-common="${key}" aria-label="Показывать: ${esc(entry.name)}" title="Показывать на панели" ${hidden?"":"checked"}>`:"";
-    return `<span class="nf-common-entry" data-entry="${key}" draggable="${editing}">${toggle}<button type="button" data-common="${esc(entry.id)}" data-common-key="${key}" title="${esc(entry.name+" — "+entry.hint)}" aria-label="${esc(entry.name)}" ${editing?`aria-pressed="${capture===entry.key}"`:blockedCommon(actor,entry,pending)?"disabled":""}><i class="fa-solid ${entry.icon}"></i><span>${esc(entry.name)}</span>${chord?`<kbd>${esc(shortcutLabel(chord))}</kbd>`:""}</button></span>`;
+    return `<span class="nf-common-entry" data-entry="${key}" draggable="${editing}">${toggle}<button type="button" data-common="${esc(entry.id)}" data-common-key="${key}" title="${esc(entry.name+" — "+(why||entry.hint))}" aria-label="${esc(entry.name)}" ${editing?`aria-pressed="${capture===entry.key}"`:blockedCommon(actor,entry,pending)?"disabled":""}><i class="fa-solid ${entry.icon}"></i><span>${esc(entry.name)}</span>${chord?`<kbd>${esc(shortcutLabel(chord))}</kbd>`:""}</button></span>`;
   }).join("");
   const budget=economy(actor);
   const tracked=tracksCost(actor,'all'),token=canvas.tokens.controlled[0]?.document;
@@ -614,15 +647,15 @@ export function renderPanel(){
   const scrolls = new Map([...root.querySelectorAll("[data-list]")].map(el => [el.dataset.list, el.scrollTop]));
   const oldView = root.dataset.view, oldLevel = root.dataset.level;
   const oldFocus = sameActor && root.contains(document.activeElement) ? document.activeElement : null;
-  const scrollLeft = [...root.querySelectorAll(".nf-tabs,.nf-resources")].map(el => [el.className, el.scrollLeft]);
+  const scrollLeft = [...root.querySelectorAll(".nf-tabs,.nf-resources,.nf-effects")].map(el => [el.className, el.scrollLeft]);
   const p=prefs(), known=actorActivities(actor), layout=readLayout(actor);
   const hidden = new Set(layout.hiddenActivities ?? []);
   const all = known.filter(a => !hidden.has(activityKey(a)));
   const common=commonEntries(actor,known),order=new Map((layout.commonOrder??[]).map((key,index)=>[key,index]));
   const visibleCommon=common.filter(entry=>editing||!hidden.has(entry.key)).sort((a,b)=>(order.get(a.key)??Infinity)-(order.get(b.key)??Infinity));
-  const groups=[...new Set([...all.map(a=>actionCost(a)),...visibleCommon.map(entry=>entry.cost)])];if(group!=="all"&&!groups.includes(group))group="all";
-  const activities=all.filter(a=>(group==="all"||actionCost(a)===group)&&label(a).toLocaleLowerCase().includes(search.toLocaleLowerCase())&&(!p.hideUnavailable||usable(actor,a)));
-  const hp=actor.system.attributes.hp,pending=awaitingAction(actor),conflict=conflictWarning();
+  const groups=[...new Set([...all.map(a=>panelCost(a)),...visibleCommon.map(entry=>entry.cost)])];if(group!=="all"&&!groups.includes(group))group="all";
+  const activities=all.filter(a=>(group==="all"||panelCost(a)===group)&&label(a).toLocaleLowerCase().includes(search.toLocaleLowerCase())&&(!p.hideUnavailable||usable(actor,a)));
+  const hp=actor.system.attributes.hp,pending=awaitingAction(actor),conflict=panelOnly()?false:conflictWarning();
   const recordedActivity=capture&&all.find(a=>activityKey(a)===capture);
   const recording = recordedActivity?label(recordedActivity):common.find(entry=>entry.key===capture)?.name;
   if (!recording) capture = null;
@@ -630,6 +663,7 @@ export function renderPanel(){
   const resources = [...actor.items].filter(i => Number(i.system.uses?.max) > 0).map(item => ({
     label: resourceLabel(item), title: item.name, uses: item.system.uses
   }));
+  const meter=adeptMeter(actor);if(meter)resources.unshift(meter);
   const ward = actor.getFlag(ID, "arcaneWard");
   if (ward?.active) resources.push({label: "Магическая защита", uses: ward});
   const proxy = proxySource(actor);
@@ -646,22 +680,27 @@ export function renderPanel(){
       const n = /^spell([1-9])$/.exec(id)?.[1];
       return `<b title="${esc(pool.label)}">${esc(n ? levels[n] : pool.label)} <em>${pool.value}/${pool.max}</em></b>`;
     }).join("")}</span>` : ""}${resources.map(({label, title = label, uses}) => {
-      const count = esc(`${uses.value}/${uses.max}`);
+      const count = esc(uses.meter??`${uses.value}/${uses.max}`);
       return `<span class="nf-pool" title="${esc(title)} ${count}">${esc(label)} ${count}</span>`;
     }).join("")}`}</div>
+    <button type="button" data-coverage class="nf-audit" aria-label="Проверить персонажа" title="Проверить персонажа"><i class="fa-solid fa-clipboard-check"></i></button>
     <button type="button" class="nf-search-toggle" aria-label="Поиск" title="Поиск"><i class="fa-solid fa-magnifying-glass"></i></button>
     <button type="button" class="nf-edit-toggle" aria-pressed="${editing}" title="Редактировать панель способностей"><i class="fa-solid fa-pen"></i> ${editing ? "Готово" : "Редактирование"}</button>
     <button type="button" class="nf-settings-toggle" aria-label="Настройки панели" title="Настройки панели" aria-expanded="${settingsOpen}"><i class="fa-solid fa-sliders"></i></button>
     <button type="button" class="nf-collapse" aria-label="${collapsed ? "Развернуть" : "Свернуть"}" title="${collapsed ? "Развернуть" : "Свернуть"}"><i class="fa-solid fa-chevron-${collapsed ? "up" : "down"}"></i></button></header>
-    ${settingsOpen ? `<form class="nf-settings"><label>Иконки <select name="size">${options([32,40,44,52,64], p.size, " px")}</select></label><label>Колонки <select name="columns">${options([4,6,8,10,12,16], p.columns)}</select></label><label><input type="checkbox" name="locked" ${p.locked ? "checked" : ""}>Закрепить</label><label><input type="checkbox" name="hideUnavailable" ${p.hideUnavailable ? "checked" : ""}>Скрыть недоступные</label><button type="button" data-reset>Сбросить расположение</button><button type="button" data-coverage>Проверить способности</button></form>` : ""}
+    ${settingsOpen ? `<form class="nf-settings"><label>Иконки <select name="size">${options([32,40,44,52,64], p.size, " px")}</select></label><label>Колонки <select name="columns">${options([4,6,8,10,12,16], p.columns)}</select></label><label><input type="checkbox" name="locked" ${p.locked ? "checked" : ""}>Закрепить</label><label><input type="checkbox" name="hideUnavailable" ${p.hideUnavailable ? "checked" : ""}>Скрыть недоступные</label><button type="button" data-reset>Сбросить расположение</button><label><input type="checkbox" name="showEffects" ${p.showEffects?"checked":""}>Эффекты</label></form>` : ""}
     ${collapsed ? "" : `${searchOpen ? `<div class="nf-search-row"><input type="search" class="nf-search" aria-label="Поиск способности" placeholder="Найти способность…" value="${esc(search)}"></div>` : ""}
+    ${p.showEffects?effectStrip(actor):""}
     <div class="nf-toolbar"><nav class="nf-tabs" aria-label="Тип действия"><button type="button" data-group="all" class="${group === "all" ? "active" : ""}">Все</button>${groups.map(g=>`<button type="button" data-group="${esc(g)}" class="${group === g ? "active" : ""}">${esc(game.i18n.localize(CONFIG.DND5E.activityActivationTypes[g]?.label ?? g ?? "Особое"))}</button>`).join("")}</nav><select class="nf-roll-mode" aria-label="Режим броска атаки"><option value="0" ${!rollMode ? "selected" : ""}>Обычный</option><option value="1" ${rollMode === 1 ? "selected" : ""}>Преимущество</option><option value="-1" ${rollMode === -1 ? "selected" : ""}>Помеха</option></select></div>
     ${renderLibrary(actor, all, activities, layout, pending, conflict, p.locked)}
     ${editing ? `<div class="nf-edit-hint" role="status"><span>${editStatus ? esc(editStatus) : recording ? `<strong>${esc(recording)}</strong> · Нажмите букву или цифру, можно с Shift. Delete снимает привязку, Esc отменяет.` : "Перетащите для перестановки, вынесите за край для скрытия. Щелчок назначает клавишу. Нижние кнопки можно вернуть галочкой, остальные — из листа."}</span><span class="nf-removal-hint">Отпустите, чтобы убрать с панели.</span></div>` : ""}
-    ${commonBar(actor,actions,layout,pending)}
-    ${conflict || pending ? `<footer class="nf-footer">${conflict ? esc(conflict) : isPicking() ? "Выберите цель на карте · Esc — отменить" : "Выполняется действие…"}</footer>` : ""}${p.locked ? "" : frameHandles()}`}`;
-  bindCommon(actor,common);
-  root.querySelector('[data-coverage]')?.addEventListener('click',()=>inspectActor(actor));
+    ${panelOnly()?`<footer class="nf-footer nf-passive" title="${esc(modeHint())}"><i class="fa-solid fa-link"></i> Только панель · действия через dnd5e</footer>`:commonBar(actor,actions,layout,pending)}
+    ${conflict || pending ? `<footer class="nf-footer">${conflict ? esc(conflict) : isPicking() ? "Выбор на карте · Esc — отменить" : "Выполняется действие…"}</footer>` : ""}${p.locked ? "" : frameHandles()}`}`;
+  if(!panelOnly())bindCommon(actor,common);
+  bindEffects(root,actor);
+  const audit=root.querySelector('[data-coverage]');
+  markIssues(actor,audit);
+  audit?.addEventListener('click',()=>inspectActor(actor));
   bindGeometry(actor); bindSectionOrder(actor);
   root.querySelector(".nf-collapse").onclick=togglePanel;root.querySelector(".nf-sheet").onclick=()=>actor.sheet.render(true);
   root.querySelector(".nf-settings-toggle").onclick=()=>{settingsOpen=!settingsOpen;hideTip();renderPanel();};
@@ -681,6 +720,7 @@ export function renderPanel(){
     else { collapsed = false; editing = true; }
     renderPanel();
   };
+  if(panelOnly())root.querySelector(".nf-roll-mode")?.remove();
   bindLibrary(actor, known);
   bindSheetDrop(actor, known);
   place();

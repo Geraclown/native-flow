@@ -1,6 +1,6 @@
 import {ID} from './rules.mjs';
 import {monkFeature,monkLevel,validateMonk2014} from './monk-2014.mjs';
-import {snapshotActorData,capture,fingerprint,turn} from './state.mjs';
+import {guardSnapshot,snapshotActorData,capture,fingerprint,turn} from './state.mjs';
 const clone=x=>foundry.utils.deepClone(x?.toObject?.()??x);
 export const isRangedWeaponHit=(a,attack)=>!!attack&&(a.getActionType?.()==='rwak'||a.attack?.type.classification==='weapon'&&attack.options?.attackMode?.startsWith('thrown'));
 export const deflectEligible=(item,a,attack)=>!!monkFeature(item.actor,'deflect-missiles')&&isRangedWeaponHit(a,attack);
@@ -37,7 +37,7 @@ export async function finishDeflection(tx,key,incoming,target,attack,response,re
  const feature=fromUuidSync(response.deflection.source,{strict:false});if(!feature||!deflectEligible(feature,incoming,attack))return;
  validateMonk2014({item:feature,actor:feature.actor});
  const actor=feature.actor,payment=feature.system.activities.get('dnd5eactivity000'),payable=payment?.canUse&&await payment._prepareUsageUpdates(payment._prepareUsageConfig({create:false,consume:{action:false,spellSlot:false}}),{returnErrors:true});
- const pick=async(suffix,title,choices)=>{const before=fingerprint(capture(tx.scope)),expectedTurn=turn(),selected=await choose(tx,'deflect-'+suffix+':'+key,actor,title,choices);if(expectedTurn!==turn()||fingerprint(capture(tx.scope))!==before){const error=Error('Участник или ход изменился во время отбивания снаряда.');error.nativeFlowConflict=true;throw error;}return selected;};
+ const pick=async(suffix,title,choices)=>{const before=guardSnapshot(tx),expectedTurn=turn(),selected=await choose(tx,'deflect-'+suffix+':'+key,actor,title,choices);if(expectedTurn!==turn()||fingerprint(capture(tx.scope))!==before){const error=Error('Участник или ход изменился во время отбивания снаряда.');error.nativeFlowConflict=true;throw error;}return selected;};
  const projectile=projectileData(tx,incoming,attack),unarmored=!actor.system.attributes.ac.equippedArmor&&!actor.system.attributes.ac.equippedShield;
  const candidates=canvas.scene.tokens.filter(t=>t.actor&&t.actor.uuid!==actor.uuid&&distanceAt(target,t)<=convertRange(60)+.05);
  const choices=[{id:'catch',name:'Поймать снаряд',detail:'Подтверждаю: есть свободная рука, снаряд помещается в одну руку'}];

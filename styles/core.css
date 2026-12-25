@@ -14,3 +14,78 @@
 .native-flow-choice .nf-choice-option>i{font-size:12px;color:var(--nf-choice-gold)}
 .native-flow-choice [data-action="skip"]{min-height:34px;margin-top:5px;flex:none}
 .native-flow-area-options .nf-area-exclusions{display:flex;flex-direction:column;gap:6px;max-height:280px;overflow:auto;margin:12px 0}.native-flow-area-options label{display:flex;align-items:center;gap:8px;margin:8px 0}.native-flow-area-options img{object-fit:cover;border:0;border-radius:4px}
+
+.nf-core-card button.nf-respond{display:flex;align-items:center;justify-content:center;gap:7px;width:100%;min-height:29px;margin:6px 0 4px;padding:3px 8px;border:1px solid #b88347;border-radius:4px;background:linear-gradient(#57321f,#392116);color:#ffe2aa;font:600 12px var(--font-primary);text-transform:none;cursor:pointer}
+.nf-core-card button.nf-respond:hover,.nf-core-card button.nf-respond:focus-visible{border-color:#f7c97b;background:#714428;color:#fff4da}
+.nf-core-card button.nf-respond:disabled{opacity:.55;cursor:wait}
+.nf-core-card .nf-response-result{display:block;margin:5px 0;font-weight:600}
+
+/* Compact status strip, character inspection and personal responses. */
+#native-flow-panel .nf-use[aria-disabled="true"]{opacity:.48;filter:saturate(.42);cursor:help}
+#native-flow-panel .nf-use[aria-disabled="true"]:focus-visible,#native-flow-panel .nf-use[aria-disabled="true"]:hover{opacity:.76;outline:1px solid #e4b474}
+#native-flow-panel .nf-effects{display:flex;align-items:center;gap:5px;padding:4px 10px;border-bottom:1px solid #dfbb7929;overflow:auto hidden;flex:none;scrollbar-width:thin;scrollbar-color:#a8794666 transparent;background:#1b0f0b5c}
+#native-flow-panel .nf-effects .nf-fx{flex:none;display:flex;gap:5px;align-items:center;width:auto;height:24px;min-height:0;padding:1px 7px 1px 2px;border:1px solid #b28d5785;background:#20150eaa;color:#f4dfbb;border-radius:4px;font:600 11px/1.2 var(--font-primary);cursor:pointer;white-space:nowrap}
+#native-flow-panel .nf-fx span{max-width:153px;overflow:hidden;text-overflow:ellipsis}
+#native-flow-panel .nf-effects .nf-fx img{width:18px;height:18px;object-fit:cover;border-radius:2px;border:0}
+#native-flow-panel .nf-fx small{font-size:10px;color:#d9be98;font-weight:500}
+#native-flow-panel .nf-effects .nf-fx-focus{color:#fbd989;border-color:#e6b36399}
+#native-flow-panel .nf-fx i{font-size:7px;margin:0}
+#native-flow-panel .nf-effects .nf-fx-aid{color:#badaad;border-color:#8bb78788}
+#native-flow-panel .nf-effects .nf-fx-harm{color:#ffb7a7;border-color:#ed957e80}
+#native-flow-panel .nf-effects button:hover{background:#62402d;border-color:#f3cc8b}
+#native-flow-panel .nf-footer.nf-passive{justify-content:center;align-items:center;color:#f0cb96}
+#native-flow-tooltip .nf-tip-why{font-size:12px;line-height:1.4;padding:7px 12px;background:#b7894425;color:#f8d6a2}
+#native-flow-tooltip .nf-tip-blocked{color:#ffc4b2;background:#be53332b}
+.nf-character-check .nf-check{line-height:1.35;font-size:13px}
+.nf-check .nf-attention{border-left:3px solid #c6894e;padding-left:9px}
+.nf-check .nf-check-filters{display:flex;gap:4px;flex-wrap:wrap;padding:9px 0}
+.nf-check .nf-check-filters button{font-size:12px;padding:4px 8px;flex:auto;width:auto;gap:6px}
+.nf-check .nf-check-filters button[aria-pressed="true"]{color:#fff1cc;background:#62422c;border:1px solid #d59b52}
+.nf-check .nf-check-list{overflow:auto;max-height:min(48vh,480px);padding:0 4px 4px 0}
+.nf-check button.nf-check-row{display:grid;grid-template-columns:34px 1fr auto 12px;width:100%;padding:7px;gap:9px;text-align:left;height:auto;align-items:center;border:0;border-radius:0;border-bottom:1px solid #9c7d5238;background:transparent;white-space:normal;line-height:1.3;color:inherit}
+.nf-check button.nf-check-row:hover{background:#a77a4022}
+.nf-check .nf-check-row img{border:0;border-radius:4px;width:34px;height:34px}
+.nf-check .nf-check-row small{font-size:12px;opacity:.84;font-weight:normal}
+.nf-check .nf-check-row small:last-child{display:block}
+.nf-check .nf-check-row b{font-size:11px;border-radius:3px;background:#8a887423;padding:2px 6px}
+.nf-check .nf-check-row[data-kind="fix"] b{background:#ad402b;color:white}
+.nf-check .nf-check-row[data-kind="partial"] b{background:#83541e;color:#fff4d3}
+.nf-check .nf-check-row[data-kind="built"] b{background:#396044;color:#eff9dd}
+.nf-check [hidden],.nf-check .nf-check-row[hidden]{display:none !important}
+
+.nf-core-card .nf-respond i{color:#ffd388;text-shadow:0 0 8px #ffb647b0}
+.nf-core-card button.nf-respond{box-shadow:inset 0 0 10px #ffa73316,0 0 7px #ffad4a27}
+.nf-core-card button.nf-respond span{background:#2d170c99;border-radius:10px;min-width:18px;color:#ffe4b6;font:600 11px/18px var(--font-primary)}
+.nf-core-card button.nf-respond.nf-late{border:1px dashed #a88862;color:#f1d7ba;background:#30251e;box-shadow:none}
+.native-flow-choice button.nf-choice-option small.nf-prediction{white-space:normal;color:#f0ce95;opacity:1;line-height:1.35;margin-top:3px}
+.native-flow-choice button.nf-choice-option{height:auto;white-space:normal}
+.nf-late-note{padding:6px 7px;border-left:3px solid #bd8c56}
+.nf-late-note p{margin:4px 0;font-weight:600}
+.nf-late-controls{display:flex;gap:5px;margin-top:6px}
+.nf-late-controls button{flex:1;min-width:0;font-size:12px}
+.nf-late-controls [data-approve]{background:#594129;color:#ffe6bc;border-color:#ac8355}
+
+#native-flow-panel button.nf-audit[data-issues]{position:relative}
+#native-flow-panel button.nf-audit[data-issues]::after{content:"";position:absolute;top:1px;right:1px;width:7px;height:7px;background:#ffac52;box-shadow:0 0 0 1px #3f1f13;border-radius:50%}
+.native-flow-choice button.nf-choice-option small.nf-fee{color:#b4d2c9;line-height:1.3;white-space:normal;margin-top:2px}
+/* Older chat cards already contain the former coverage summary. */
+.nf-core-card > details.nf-core-notice{display:none}
+
+.nf-ki-preview {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:baseline;
+  justify-content:space-between;
+  gap:5px 12px;
+  padding:7px 9px;
+  border:1px solid #b395603d;
+  border-radius:4px;
+  background:#bc944f10;
+  font-size:12px;
+  font-variant-numeric:tabular-nums;
+}
+.nf-ki-preview > span:not([hidden]) {display:inline-flex;align-items:baseline;gap:5px}
+.nf-ki-preview > span[hidden] {display:none}
+.nf-ki-preview b {font-size:13px;color:var(--color-text-emphatic, inherit)}
+.nf-ki-preview.nf-ki-short > span:last-child,
+.nf-ki-preview.nf-ki-short > span:last-child b {color:var(--color-level-error, #db6c59)}

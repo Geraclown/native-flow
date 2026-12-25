@@ -1,3 +1,5 @@
+import {talentHooks} from './talents.mjs';
+import {ebonHooks,ebonRest} from './ebon-blade.mjs';
 import './settings-save.mjs';
 import {registerBardRecovery,superiorRecovery} from './bard-base.mjs';
 import {registerHelpRolls} from './help.mjs';
@@ -13,10 +15,11 @@ import {registerManagedSummons} from './summons.mjs';
 import {ID} from './rules.mjs';
 import {registerNativePolymorphDamage} from './forms.mjs';
 import {registerTransport,isGM,rpc,gm,handle} from './transport.mjs';
-import {registerEngine,useActivity,correct,isExecuting,enqueue,periodicTurn,checkpointDemonTurn,classTurn,extraTurns,classRest,syncCompanions,registerAreaEvents,areaTurnEvents,flushAreas,moveThroughAreas,movementReactionAvailable} from './engine.mjs';
+import {conflicts,registerEngine,useActivity,correct,isExecuting,enqueue,periodicTurn,checkpointDemonTurn,classTurn,extraTurns,classRest,syncCompanions,registerAreaEvents,areaTurnEvents,flushAreas,moveThroughAreas,movementReactionAvailable} from './engine.mjs';
 import {configureWebPerception} from './restraining-areas.mjs';
 import {registerInteraction,submit,transaction,persist,configurePortentRolls,finishNativePortent,configureBindingRolls,configureD20Adjustments,finishNativeD20} from './interaction.mjs';
 import {renderPanel,togglePanel,openPanel} from './hotbar.mjs';
+import {renderDisciplineScaling} from './targeting.mjs';
 import {renderCombat,openCombatSetup,prepareCombat} from './combat.mjs';
 import {registerCommonActions,commonAction} from './facade.mjs';
 import {resetTurn,economy,canSpend,incapacitated,actors,isRestoring,deleteEffects,registerNativeRestorationGuards} from './state.mjs';
@@ -30,21 +33,77 @@ import {syncAreas,registerWindMovement,registerFogVision} from './areas.mjs';
 import {registerLegacy} from './legacy.mjs';
 import {registerCompatibility} from './compatibility.mjs';
 import {featureAttackOptions,attackArmorClass,rollRule,contextualDamage,frightenedDisadvantage} from './conditions.mjs';
+import {configureMode,panelOnly,modeName,modeHint,useNative} from './runtime.mjs';
+import {inspectActor,analyzeCharacter} from './inspection.mjs';
+import {registerStoneWall} from './stone-wall.mjs';
+
+import {registerRoguePassives} from './rogue.mjs';
 registerLegacy();
+Hooks.once('init',()=>{
+ configureMode();
+ for(const [key,name,scope,def] of [['showPanel','Панель действий','client',true],['manualRolls','Игроки бросают кубики вручную','world',true],['showCombat','Лента инициативы','client',true],['compactChat','Компактный чат','client',true]])game.settings.register(ID,key,{name,scope,config:key==='showPanel'||!panelOnly(),type:Boolean,default:def,onChange:()=>{if(game.ready){renderPanel();if(!panelOnly())renderCombat();}}});
+ game.settings.register(ID,'bonusPotions',{name:'Зелья бонусным действием',hint:'Выпить зелье самому можно бонусным действием. Для другого существа применяется стоимость из предмета.',scope:'world',config:!panelOnly(),type:Boolean,default:false,onChange:renderPanel});
+ game.settings.register(ID,'allowMultipleSpells',{name:'Разрешить несколько магических действий за ход',hint:'Можно тратить несколько ячеек за ход, сочетать заклинания за действие и бонусное действие, в том числе с «Ускоренным заклинанием», и применять магию за «Всплеск действий». Действия, ячейки и очки чародейства расходуются как обычно.',scope:'world',config:!panelOnly(),type:Boolean,default:false,onChange:renderPanel});
+ game.settings.register(ID,'panelLayout',{scope:'client',config:false,type:Object,default:{},onChange:renderPanel});
+ game.settings.register(ID,'hostileReactionsOnAllies',{name:'Предлагать враждебные реакции против союзников',hint:'Разрешает контрзаклинания, штрафы к броскам и ответные удары по существам той же стороны. Сторона определяется отношением токенов на сцене.',scope:'world',config:!panelOnly(),type:Boolean,default:false});
+ game.settings.register(ID,'legacySmitesOnHit',{name:'Кары 2014 после попадания',hint:'Домашнее правило: выбирать заклинания-кары 2014 после попадания. Расход бонусного действия, ячейки и концентрация сохраняются.',scope:'world',config:!panelOnly(),type:Boolean,default:false,onChange:renderPanel});
+ game.keybindings.register(ID,'togglePanel',{name:'Панель Native Flow',editable:[{key:'KeyN',modifiers:['Control']}],onDown:()=>{togglePanel();return true;}});
+ if(panelOnly()){
+  Hooks.once('ready',()=>{
+   const api=game.modules.get(ID).api=Object.freeze({open:openPanel,use:useNative,pick:useNative,coverage,inspectActor,analyzeCharacter,
+    diagnostics:()=>({engine:'panel-only',version:game.modules.get(ID).version,activeModules:game.modules.filter(m=>m.active).map(m=>m.id),mode:modeName(),reason:modeHint()})});
+   renderPanel();Hooks.callAll('nativeFlowReady',api);
+  });
+  return;
+ }
+ registerAutomation();
+});
+let queued=false;
+function queuePanel(){
+ if(queued||!game.ready)return;
+ queued=true;
+ requestAnimationFrame(()=>{queued=false;renderPanel()});
+}
+for(const hook of ['createActiveEffect','updateActiveEffect','deleteActiveEffect','updateWorldTime','updateToken'])Hooks.on(hook,queuePanel);
+for(const hook of ['canvasReady','controlToken','targetToken','updateActor','updateItem','createItem','deleteItem','createCombat','updateCombat','deleteCombat','createCombatant','updateCombatant','deleteCombatant','nativeFlowUpdated'])Hooks.on(hook,()=>{if(game.ready){renderPanel();if(!panelOnly())renderCombat();}});
+
+// Keep native sheet rolls intact. For a managed weapon hit, the engine
+// rolls these passives separately (damage type, crit and conditions).
+// Only remove a matching contribution from the actor's melee bonus part.
+function separatePassiveDamage(process,roll,index){
+ if(index!==0||!process.nativeFlowRoll||!process.nativeFlowSeparateRiders)return;
+ const activity=process.subject,actor=activity?.actor;
+ if(!actor||activity.getActionType?.()!=='mwak')return;
+ const bonus=roll.data.rolls?.damage?.mwak?.bonus??roll.data.bonuses?.mwak?.damage;
+ if(!bonus)return;
+ const pos=roll.parts.findIndex((part,i)=>i>0&&part===bonus);
+ if(pos<0)return;
+ const normalize=s=>String(s).replace(/\s/g,'').replace(/^\+/,'').toLowerCase();
+ const terms=bonus.split(/\s+\+\s+/);
+ for(const item of actor.items){
+  const key=identifier(item);
+  if(!['improved-divine-smite','radiant-strikes','song-of-victory'].includes(key)||!profile(item).passiveRider)continue;
+  const expected=key==='song-of-victory'?'max(1,@abilities.int.mod)':'1d8[radiant]';
+  for(const effect of item.effects){
+   if(!effect.transfer||!effect.active)continue;
+   for(const c of effect.system.changes??[]){
+    if(c.type!=='add'||!['system.bonuses.mwak.damage','system.rolls.damage.mwak.bonus'].includes(c.key)||normalize(c.value)!==expected)continue;
+    const n=terms.findIndex(term=>normalize(term)===expected);
+    if(n>=0)terms.splice(n,1);
+   }
+  }
+ }
+ if(!terms.length)roll.parts.splice(pos,1);
+ else roll.parts[pos]=terms.join(' + ');
+}
+function registerAutomation(){
 registerCompatibility();
+Hooks.on('renderActivityUsageDialog',renderDisciplineScaling);
 registerMovement();
 registerMovementJournal();
 registerWindMovement();
 const opportunities=registerOpportunities({move:moveThroughAreas,isExecuting,canUse:movementReactionAvailable,choose:choiceDialog,movementReactions:a=>a.items.filter(i=>profile(i).movementReaction==='enterReach').map(i=>primaryActivity(i)).filter(a=>a?.canUse),reactionAvailable:a=>canSpend(a,'reaction'),attack:async(a,target,mountedAttempt,opportunity)=>{const r=await useActivity(a,{configure:false,targetUuids:[target],activationOverride:'reaction',mountedAttempt,opportunity});return {completed:r.status==='complete',messageId:r.messageId};}});
-Hooks.once('init',()=>{
  registerWeaponAbilities();
- for(const [key,name,scope,def] of [['showPanel','Панель действий','client',true],['manualRolls','Игроки бросают кубики вручную','world',true],['showCombat','Лента инициативы','client',true],['compactChat','Компактный чат','client',true]])game.settings.register(ID,key,{name,scope,config:true,type:Boolean,default:def,onChange:()=>{if(game.ready){renderPanel();renderCombat();}}});
- game.settings.register(ID,'bonusPotions',{name:'Зелья бонусным действием',hint:'Выпить зелье самому можно бонусным действием. Для другого существа применяется стоимость из предмета.',scope:'world',config:true,type:Boolean,default:false,onChange:renderPanel});
- game.settings.register(ID,'panelLayout',{scope:'client',config:false,type:Object,default:{},onChange:renderPanel});
- game.settings.register(ID,'hostileReactionsOnAllies',{name:'Предлагать враждебные реакции против союзников',hint:'Разрешает контрзаклинания, штрафы к броскам и ответные удары по существам той же стороны. Сторона определяется отношением токенов на сцене.',scope:'world',config:true,type:Boolean,default:false});
- game.settings.register(ID,'legacySmitesOnHit',{name:'Кары 2014 после попадания',hint:'Домашнее правило: выбирать заклинания-кары 2014 после попадания. Расход бонусного действия, ячейки и концентрация сохраняются.',scope:'world',config:true,type:Boolean,default:false,onChange:renderPanel});
- game.keybindings.register(ID,'togglePanel',{name:'Панель Native Flow',editable:[{key:'KeyN',modifiers:['Control']}],onDown:()=>{togglePanel();return true;}});
-});
 registerEngine();registerInteraction();registerCommonActions();registerAreaEvents();
 const consumedD20=new Set();
 function onceD20(actor,config){
@@ -87,6 +146,7 @@ Hooks.on('dnd5e.postDamageRollConfiguration',(rolls,config)=>{
  for(const r of rolls)if(r.options.type==='healing'){for(const die of r.dice)die.modifiers.push(`min${die.faces}`);r.resetFormula();}
 });
 Hooks.on('dnd5e.calculateDamage',contextualDamage);
+Hooks.on('dnd5e.postBuildDamageRollConfig',separatePassiveDamage);
 Hooks.on('dnd5e.applyDamage',(actor,amount)=>{if(game.ready&&isGM()&&!isExecuting()&&!isRestoring()&&amount>0)enqueue(async()=>{await maintainRage(actor,'damage');await deleteEffects(actor,recipes(actor).filter(r=>r.endOnDamage).map(r=>r.effect.id));await reconcileEffects();}).catch(console.error);});
 Hooks.on('dnd5e.postBuildDamageRollConfig',(process,roll,index)=>{
  if(index!==0||!process.nativeFlowDamageBonus)return;
@@ -134,11 +194,13 @@ Hooks.once('ready',async()=>{
  };
  const CombatClass=CONFIG.Combat.documentClass,rollInitiative=CombatClass.prototype.rollInitiative;
   CombatClass.prototype.rollInitiative=async function(ids,options={}){
-   const prior=new Set(game.messages.contents.map(m=>m.id)),result=await rollInitiative.call(this,ids,options);
-   for(const card of game.messages){if(prior.has(card.id)||!card.getFlag('core','initiativeRoll'))continue;const roll=card.rolls.find(r=>r.options.nativeFlowBardRecovery);if(!roll)continue;
+   ids=typeof ids==='string'?[ids]:ids;const attempt={id:foundry.utils.randomID(),combat:this.id,ids:[...ids]};
+   const messageOptions=foundry.utils.mergeObject(options.messageOptions??{}, {flags:{[ID]:{bardInitiativeAttempt:attempt}}},{inplace:false});
+   const result=await rollInitiative.call(this,ids,{...options,messageOptions});
+   for(const card of game.messages){if(card.getFlag(ID,'bardInitiativeAttempt')?.id!==attempt.id||!card.getFlag('core','initiativeRoll'))continue;const roll=card.rolls.find(r=>r.options.nativeFlowBardRecovery);if(!roll)continue;
     const messageId=roll.options.nativeFlowBardRecovery,ref=game.messages.get(messageId)?.getFlag(ID,'core'),actorUuid=ref?.actor;
-    const combatants=ids.filter(id=>this.combatants.get(id)?.actor?.uuid===actorUuid);if(!combatants.length)continue;
-    await rpc(gm(),'bard-initiative-complete',{messageId,nativeCard:card.id,combat:this.id,combatants});
+    const combatants=ids.filter(id=>{const c=this.combatants.get(id);return c?.actor?.uuid===actorUuid&&(!card.speaker.token||c.tokenId===card.speaker.token);});if(!combatants.length)continue;
+    await rpc(gm(),'bard-initiative-complete',{messageId,nativeCard:card.id,combat:this.id,combatants,attempt:attempt.id});
    }return result;
   };
   const ActorClass=CONFIG.Actor.documentClass,getInitiative=ActorClass.prototype.getInitiativeRoll;
@@ -152,7 +214,7 @@ Hooks.once('ready',async()=>{
    try{const result=await evaluate.apply(this,opts);await finishNativePortent(portent,this);await finishNativeD20(this,{subject:actor,hookNames:['initiativeDialog']});return result;}catch(e){await finishNativePortent(portent,null).catch(()=>{});throw e;}
   };return roll;
  };
- game.modules.get(ID).api=Object.freeze({use:useActivity,pick:(uuid,opts={})=>useActivity(uuid,{...opts,targeting:'pick'}),open:openPanel,correct,reroll:correct,roll:submit,commonAction,combatSetup:openCombatSetup,prepareCombat,opportunities,syncAuras,syncAreas,flushAreas,coverage,library,diagnostics:()=>({engine:'native-flow-core',version:game.modules.get(ID).version,embeddedModules:[],activeModules:game.modules.filter(m=>m.active).map(m=>m.id),mechanics:Object.keys(library).length})});
+ game.modules.get(ID).api=Object.freeze({use:useActivity,pick:(uuid,opts={})=>useActivity(uuid,{...opts,targeting:'pick'}),open:openPanel,inspectActor,analyzeCharacter,correct,reroll:correct,roll:submit,commonAction,combatSetup:openCombatSetup,prepareCombat,opportunities,syncAuras,syncAreas,flushAreas,coverage,library,diagnostics:()=>({engine:'native-flow-core',version:game.modules.get(ID).version,embeddedModules:[],activeModules:game.modules.filter(m=>m.active).map(m=>m.id),mechanics:Object.keys(library).length})});
  if(isGM()){
   for(const m of game.messages){const ref=m.getFlag(ID,'core');if(!ref||!['running','awaiting_rolls'].includes(ref.status))continue;const tx=await transaction(m);if(tx)await persist({...tx,message:m,status:'interrupted',error:'Сеанс прервался. Мастер может отменить действие, если состояние участников не изменилось.'});}
   await reconcileAnimal();await reconcilePrimal();await reconcileSteel();await reconcileEffects();await syncCompanions();await syncAuras();await syncAreas();
@@ -160,18 +222,24 @@ Hooks.once('ready',async()=>{
  registerBattleSmith({enqueue,isGM});registerBeastMaster({enqueue,isGM});registerAnimal({enqueue,isGM});
  renderPanel();renderCombat();Hooks.callAll('nativeFlowReady',game.modules.get(ID).api);
 });
-for(const hook of ['canvasReady','controlToken','targetToken','updateActor','updateItem','createItem','deleteItem','createCombat','updateCombat','deleteCombat','createCombatant','updateCombatant','deleteCombatant','nativeFlowUpdated'])Hooks.on(hook,()=>{if(game.ready){renderPanel();renderCombat();}});
 Hooks.on('dnd5e.preUseActivity',(a,usage,dialog)=>{
- if(!game.ready||usage.nativeFlowBypass)return;
+ // When a second workflow runs combat, leave the character sheet to it.
+ if(!game.ready||usage.nativeFlowBypass||conflicts().length)return;
  useActivity(a.uuid,{configure:dialog.configure,targeting:'pick',usageConfig:usage}).catch(e=>ui.notifications.warn(e.message));return false;
 });
 const previousTurns=new Map();
+Hooks.on('deleteCombat',combat=>{
+ previousTurns.delete(combat.id);
+ if(game.ready&&isGM())enqueue(()=>reconcileEffects()).catch(console.error);
+});
 Hooks.on('preUpdateCombat',c=>previousTurns.set(c.id,{id:c.combatant?.id,key:`${c.round}:${c.turn}`}));
 Hooks.on('updateCombat',(c,changes,options={})=>{if(isGM()&&!options.nativeFlowRestore&&!options.nativeFlowMounted&&('round'in changes||'turn'in changes)){const previous=previousTurns.get(c.id);enqueue(async()=>{await syncCompanions(c);await extraTurns(c);await periodicTurn(c,previous,'end');await areaTurnEvents(c,previous,'end');await expireAtTurn(c,previous);await resetTurn(c);await classTurn(c);await checkpointDemonTurn(c);await periodicTurn(c,null,'start');await areaTurnEvents(c,null,'start');await syncAuras();await syncAreas();});}});
 for(const hook of ['dnd5e.postSummon','createToken','createCombatant','updateCombatant'])Hooks.on(hook,()=>{if(game.ready&&isGM())enqueue(async()=>{await syncCompanions();await syncAuras();});});
 handle('class-rest-start',({actor},user)=>enqueue(async()=>{const a=fromUuidSync(actor);if(!a?.testUserPermission(user,'OWNER'))throw Error('Нет доступа к отдыху.');await endWizardEyeAtRest(a);await reconcileEffects();return true;}),{authority:'owner'});
 for(const hook of ['dnd5e.shortRest','dnd5e.longRest'])Hooks.on(hook,actor=>{if(game.ready&&actor.isOwner)rpc(gm(),'class-rest-start',{actor:actor.uuid}).catch(console.error);});
-handle('class-rest',({actor,result},user)=>enqueue(async()=>{const a=fromUuidSync(actor);if(!a?.testUserPermission(user,'OWNER'))throw new Error('Нет доступа к отдыху.');await classRest(a,result);return true;}),{authority:'owner'});
+handle('class-rest',({actor,result},user)=>enqueue(async()=>{const a=fromUuidSync(actor);if(!a?.testUserPermission(user,'OWNER'))throw new Error('Нет доступа к отдыху.');await classRest(a,result);await ebonRest(a,result);return true;}),{authority:'owner'});
+ebonHooks();
+talentHooks(isGM,enqueue);
 Hooks.on('dnd5e.restCompleted',(actor,result)=>{if(game.ready&&actor.isOwner)rpc(gm(),'class-rest',{actor:actor.uuid,result:{longRest:result.longRest}}).catch(console.error);});
 Hooks.on('updateWorldTime',()=>{if(isGM())enqueue(async()=>{await reconcileAnimal();await reconcilePrimal();await reconcileSteel();await reconcileEffects();await syncAreas();});});
 Hooks.on('deleteActiveEffect',(effect,options)=>{if(isGM()&&!options.nativeFlowBanishment)recordBanishmentEnd(effect);});
@@ -179,15 +247,21 @@ let auraTimer;
 for(const hook of ['canvasReady','updateToken','createToken','deleteToken','updateActor','createItem','updateItem','deleteItem','createActiveEffect','deleteActiveEffect','updateActiveEffect'])Hooks.on(hook,()=>{
  if(!game.ready||!isGM()||isExecuting()||isRestoring())return;clearTimeout(auraTimer);auraTimer=setTimeout(()=>enqueue(async()=>{await reconcileEffects();await syncAuras();await syncAreas();}).catch(console.error),120);
 });
-Hooks.on('preCreateActiveEffect',(effect,data)=>{
+Hooks.on('preCreateActiveEffect',(effect,data,options)=>{
  const actor=effect.parent;if(actor?.documentName!=='Actor')return;
+ // Restore recreates only missing IDs. Its snapshot can contain multiple
+ // effects from one feature (e.g. an ongoing storm and the Adept's flight).
+ if(options?.nativeFlowRestore&&isRestoring())return;
+ if(data.flags?.[ID]?.adeptFlight){
+  if(actor.effects.some(e=>e.getFlag(ID,'adeptFlight')))return false;
+  return;
+ }
  const statuses=data.statuses??[];if(statuses.length&&statuses.every(s=>actor.system.traits.ci.value.has(s)))return false;
- if(data.flags?.[ID]?.managed)return;
+ // dnd5e creates the new concentration *before* retiring its predecessor.
+ // Neither is a duplicate of the spell's own ongoing effects.
+ if(data.flags?.[ID]?.managed||effect.statuses?.has('concentrating'))return;
  const origin=data.system?.origin?.activity??data.origin,source=origin&&fromUuidSync(origin,{strict:false});
  const mechanic=identifier(source?.item??source);
  if(mechanic&&actor.effects.some(e=>e.getFlag(ID,'key')?.startsWith(mechanic+':')))return false;
 });
-
-import {registerStoneWall} from './stone-wall.mjs';
-
-import {registerRoguePassives} from './rogue.mjs';
+}
