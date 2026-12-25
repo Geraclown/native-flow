@@ -2,12 +2,23 @@
   "id": "native-flow",
   "title": "Native Flow — самостоятельное ядро",
   "description": "Собственный движок боя и панель на родных данных dnd5e. Без встроенных модулей автоматизации.",
-  "version": "0.8.0-alpha.34",
+  "version": "0.8.0-alpha.35",
   "packs": [
     {
       "name": "talents",
       "label": "Native Flow · Черты и домашние умения",
       "path": "packs/talents",
+      "type": "Item",
+      "system": "dnd5e",
+      "ownership": {
+        "PLAYER": "OBSERVER",
+        "ASSISTANT": "OWNER"
+      }
+    },
+    {
+      "name": "magic-items",
+      "label": "Native Flow · Магические предметы",
+      "path": "packs/magic-items",
       "type": "Item",
       "system": "dnd5e",
       "ownership": {
@@ -77,5 +88,5 @@
   },
   "url": "https://github.com/Geraclown/native-flow",
   "manifest": "https://raw.githubusercontent.com/Geraclown/native-flow/main/module.json",
-  "download": "https://raw.githubusercontent.com/Geraclown/native-flow/v0.8.0-alpha.34/dist/native-flow.zip"
+  "download": "https://raw.githubusercontent.com/Geraclown/native-flow/v0.8.0-alpha.35/dist/native-flow.zip"
 }

@@ -6,6 +6,7 @@ import {incapacitated,combatFor,onTurn,slowRule,economy,dazed} from './state.mjs
 import {validateRange} from './conditions.mjs';
 import {talentKey,talentUsable,checkTalentCost} from './talents.mjs';
 import {panelOnly,modeName,modeHint} from './runtime.mjs';
+import {staffRestriction} from './wands.mjs';
 
 const names={action:'Действие',bonus:'Бонусное действие',reaction:'Реакция'};
 export function costHint(actor,cost){
@@ -45,6 +46,7 @@ function resources(a){
 export function explainActivity(a,blocked,pending){
  const actor=a.actor,item=a.item;
  if(pending)return 'Завершите текущее действие или выбор на карте.';
+ const staffIssue=!panelOnly()&&staffRestriction(a);if(staffIssue)return staffIssue;
  if(!readySpell(item))return 'Способность сейчас не подготовлена или недоступна в этой форме.';
  if(!panelOnly()&&talentKey(a)&&!talentUsable(a)){
   if(talentKey(a)==='will')return 'Нужны ваш ход, недееспособность и сохранённое сознание.';
