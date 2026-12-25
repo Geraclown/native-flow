@@ -181,7 +181,7 @@ export function registerCompatibility(){
   if(laaru?.active&&laaru.version==='3.72.5'&&laaruObsoleteSpellLists.includes(uuid))return Promise.resolve();
   return register.call(this,uuid,...args);
  };
- Hooks.once('init',()=>{
+ {
   registerMonkPassives();registerEffectSight();
   registerLaaruElementalAdvancement();
   registerSorcerySlotView();
@@ -238,7 +238,7 @@ export function registerCompatibility(){
   // persists sourceItem instead; without this bridge every level adds duplicates.
   const Spell=CONFIG.Item.dataModels.spell;
   if(Spell&&!('sourceClass' in Spell.prototype))Object.defineProperty(Spell.prototype,'sourceClass',{configurable:true,get(){const source=this.sourceItem;return source?.startsWith('class:')?source.slice(6):undefined;}});
- });
+ }
  Hooks.once('ready',()=>{
   if(game.system.version==='6.0.6'){
    const Enchantment=CONFIG.ActiveEffect.dataModels.enchantment,collect=Enchantment.prototype.collectRiders;

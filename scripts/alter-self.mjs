@@ -1,5 +1,5 @@
 import {ID} from './rules.mjs';
-import {clone,capture,fingerprint,turn} from './state.mjs';
+import {guardSnapshot,clone,capture,fingerprint,turn} from './state.mjs';
 import {durationSeconds} from './effects.mjs';
 import {identifier} from './library.mjs';
 
@@ -8,7 +8,7 @@ export const isAlterSelf=item=>item?.type==='spell'&&['AQW1B1EaeUeRALF4','phbspl
 const state=actor=>actor.effects.find(e=>e.active&&e.getFlag(ID,'recipe')?.alterSelf);
 const options=[{id:'aquatic',name:'Адаптация к воде',detail:'Дыхание под водой и скорость плавания'},{id:'slashing',name:'Когти · рубящий урон'},{id:'piercing',name:'Клыки / рога · колющий урон'},{id:'bludgeoning',name:'Копыта / естественное оружие · дробящий урон'},{id:'appearance',name:'Изменение внешности',detail:'Внешность и голос; размер и игровые характеристики прежние'}];
 async function pick(tx,key,actor,choose){
- const before=fingerprint(capture(tx.scope)),clock=turn(),value=await choose(tx,key,actor,'Иной облик · форма',options);
+ const before=guardSnapshot(tx),clock=turn(),value=await choose(tx,key,actor,'Иной облик · форма',options);
  if(before!==fingerprint(capture(tx.scope))||clock!==turn()){const error=Error('Персонаж изменился во время выбора формы.');error.nativeFlowConflict=true;throw error;}
  if(!value)throw Error('Форма не выбрана. Действие отменено.');return value;
 }

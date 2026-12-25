@@ -2,7 +2,7 @@ import {ID} from './rules.mjs';
 import {castingRules,counteredSpellLevel} from './counterspell.mjs';
 import {identifier,edition,profile,projectileCount,adaptActivity,spellLike,castsSpell} from './library.mjs';
 import {durationSeconds,recipes,change} from './effects.mjs';
-import {clone,combatFor,onTurn,turn,capture,fingerprint,actors} from './state.mjs';
+import {clone,combatFor,onTurn,turn,capture,fingerprint,actors,allowMultipleSpells} from './state.mjs';
 import {rpc,owner} from './transport.mjs';
 import {rangeDistance} from './conditions.mjs';
 import {convertRange} from './opportunity.mjs';
@@ -159,7 +159,8 @@ export async function metamagicSave(a,target){
 }
 export function withMetamagicData(a,meta){return meta?a.item.clone({[`flags.${ID}.metamagic`]:clone(meta)},{keepId:true}).system.activities.get(a.id):a;}
 export function validateMetamagicCasting(a){ // An item effect or held release is not a spell cast.
- if(a.item.getFlag(ID,'readyRelease'))return;
+ // Keep recording casts for refunds, undo and toggling the rule mid-turn.
+ if(a.item.getFlag(ID,'readyRelease')||allowMultipleSpells())return;
  if(!castsSpell(a)||!combatFor(a.actor)||a.item.getFlag(ID,'wildSurgeSpell'))return;
  const history=a.actor.getFlag(ID,'spellTurn'),entries=history?.turn===castTurn(a.actor)?history.entries:[],meta=metamagicData(a),quick=meta?.options.find(e=>e.option==='quickened-spell'),leveled=counteredSpellLevel(a)>0;
  if(quick?.edition==='2024'&&entries.some(e=>e.leveled)||leveled&&entries.some(e=>e.quickened==='2024'))throw new Error('В этом ходу нельзя совместить Ускоренное заклинание с другим заклинанием 1-го уровня или выше.');

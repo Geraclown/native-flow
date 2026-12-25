@@ -8,6 +8,7 @@ import {beginSurfacePath,endSurfacePath} from './monk-movement.mjs';
 import {managedJumpRules,rogueJumpAllowed} from './rogue.mjs';
 import {ID,escapeHTML} from './rules.mjs';
 import {mechanicIdentifier} from './compatibility.mjs';
+import {combatantOnScene} from './state.mjs';
 let runtime,queue=Promise.resolve();
 const requests=new Map(),moving=new Set(),processing=new Set(),mountedAttempts=new Map();
 const channel=`module.${ID}`;
@@ -18,10 +19,10 @@ const samePosition=(a,b)=>['x','y','elevation'].every(k=>Math.abs((a[k]??0)-(b[k
 const turnKey=()=>`${game.combat?.id}:${game.combat?.round}:${game.combat?.turn}`;
 const activeGM=()=>game.users.activeGM;
 const isGM=()=>game.user.id===activeGM()?.id;
-const inCombat=token=>game.combat?.started&&game.combat.scene?.id===token.parent.id&&game.combat.combatants.some(c=>c.tokenId===token.id);
+const inCombat=token=>game.combat?.started&&game.combat.combatants.some(c=>c.tokenId===token.id&&combatantOnScene(c,token.parent));
 const noOpportunity=actor=>actor.statuses.has('disengage')||actor.effects.some(e=>e.active&&
   (e.getFlag(ID,'commonAction')==='disengage'||e.getFlag(ID,'opportunity.prevent')===true));
-const involuntary=point=>point.teleport||['displace','catForce','fall'].includes(point.action)||CONFIG.Token.movement.actions[point.action]?.teleport;
+const involuntary=point=>point.teleport||['displace','catForce','nativeFlowForced','fall'].includes(point.action)||CONFIG.Token.movement.actions[point.action]?.teleport;
 
 export function meleeActivities(actor){
   if(nonCreatureSpellObject(actor))return [];
@@ -75,7 +76,7 @@ export function firstExit(source,target,path,weaponReach,enter=false){
   let start=position(target);
   for(let index=0;index<path.length;index++){
     const end={...start,...path[index]};
-    if(enter?!end.teleport&&(end.action==='displace'||!CONFIG.Token.movement.actions[end.action]?.teleport):!involuntary(end)){
+    if(enter?!(end.teleport??CONFIG.Token.movement.actions[end.action]?.teleport):!involuntary(end)){
       const steps=Math.max(1,Math.ceil(Math.max(Math.hypot(end.x-start.x,end.y-start.y)/(canvas.scene.grid.size/3),
         Math.abs(end.elevation-start.elevation)/(canvas.scene.grid.distance/3))));
       let previous=start,previousT=0;
@@ -230,7 +231,7 @@ function preMove(token,move,options){
     ui.notifications.warn('Дождитесь завершения переброса мастером.');return false;
   }
   const path=[...(move.passed?.waypoints??[]),...(move.pending?.waypoints??[])].map(p=>foundry.utils.deepClone(p));
-  if(!path.length||path.every(p=>p.teleport||p.action!=='displace'&&CONFIG.Token.movement.actions[p.action]?.teleport)||incapacitated(token.actor)&&!path.every(involuntary))return;
+  if(!path.length||path.every(p=>p.teleport??CONFIG.Token.movement.actions[p.action]?.teleport)||incapacitated(token.actor)&&!path.every(involuntary))return;
   if(runtime.isExecuting?.())return path.every(involuntary)?undefined:false;
   if(isGM()&&!opportunities(token,path).length)return;
   if(moving.has(token.uuid))return false;

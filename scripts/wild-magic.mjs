@@ -1,11 +1,12 @@
 import {ID} from './rules.mjs';
 import {profile,identifier,edition,primaryActivity,adaptActivity} from './library.mjs';
 import {recipes,applyEffects,applyBanishment,change} from './effects.mjs';
-import {capture,fingerprint,turn,clone,economy,absent,grantAction,onTurn} from './state.mjs';
+import {guardSnapshot,capture,fingerprint,turn,clone,economy,absent,grantAction,onTurn} from './state.mjs';
 import {rpc,gm,owner} from './transport.mjs';
 import {roll,choose,persist} from './interaction.mjs';
 import {distanceAt,convertRange} from './opportunity.mjs';
 import {visible} from './conditions.mjs';
+import {validateTeleportPoint} from './movement.mjs';
 
 const tokenOf=actor=>canvas.scene.tokens.find(t=>t.actor?.uuid===actor.uuid);
 export const surgeFeature=actor=>actor.items.find(i=>profile(i).wildMagic==='2014');
@@ -53,12 +54,11 @@ async function selectTargets(tx,key,actor,candidates,count){
 async function randomTarget(tx,key,actor,feet){const candidates=within(actor,feet);if(!candidates.length)return null;return candidates[(await d(tx,key,actor,`1d${candidates.length}`,'Случайная цель'))-1];}
 export async function wildTeleport(tx,key,actor,feet,{validate,see=true,ignoreTokens=[],move}={}){
  const token=tokenOf(actor);if(!token)throw new Error('Для телепортации нужен токен на сцене.');
- const expected=fingerprint(capture(tx.scope)),expectedTurn=turn();tx.destinations??={};
+ const expected=guardSnapshot(tx),expectedTurn=turn();tx.destinations??={};
  const point=tx.destinations[key]??await rpc(owner(actor),'maneuver-destination',{token:token.uuid,maximum:convertRange(feet)});
  if(!point)throw new Error('Телепортация отменена. Действие и его ресурсы будут восстановлены.');
  if(expectedTurn!==turn()||expected!==fingerprint(capture(tx.scope))){const error=new Error('Участники изменились во время выбора телепортации.');error.nativeFlowConflict=true;throw error;}
- const size=canvas.scene.grid.size,w=token.width*size,h=token.height*size,center={x:point.x+w/2,y:point.y+h/2};
- if(!['x','y','elevation'].every(k=>Number.isFinite(point[k]))||distanceAt(token,{...point,width:token.width,height:token.height})>convertRange(feet)+.01||!canvas.dimensions.sceneRect.contains(point.x,point.y)||!canvas.dimensions.sceneRect.contains(point.x+w-.01,point.y+h-.01)||see&&CONFIG.Canvas.polygonBackends.sight.testCollision(token.object.center,center,{type:'sight',mode:'any'})||canvas.scene.tokens.some(t=>t.actor&&t.id!==token.id&&!ignoreTokens.includes(t.id)&&!absent(t.actor)&&Math.abs(t.elevation-point.elevation)<canvas.scene.grid.distance&&point.x<t.x+t.width*size-.01&&point.x+w>t.x+.01&&point.y<t.y+t.height*size-.01&&point.y+h>t.y+.01))throw new Error('Нужно видимое свободное место в пределах дальности.');
+ validateTeleportPoint(token,point,feet,{see,ignoreTokens});
  if(validate&&!validate(token,point))throw Error('Это место не было занято вами в текущем ходу.');
  tx.destinations[key]=point;const destination={...point,teleport:true,action:'displace'};if(move)await move(token,[destination],{animate:true});else{await token.move(destination,{animate:true});await token.object.movementAnimationPromise;}
 }

@@ -1,13 +1,19 @@
 import {ID} from './rules.mjs';
-import {combatFor,clone} from './state.mjs';
+import {combatFor,clone,allowMultipleSpells} from './state.mjs';
 
 const sources={
+ 'Compendium.dnd5e.spells.Item.Ek45cBpVXvJdv1Qy':'2014',
+ 'Compendium.dnd5e.spells24.Item.phbsplCounterspe':'2024',
  'Compendium.laaru-dnd5-hw.spells.Item.1O6y4k82pDW5Kh3N':'2014',
  'Compendium.fifthpendium.spells.Item.phbsplCounterspe':'2024'
 };
 const source=item=>(item._stats?.compendiumSource??item.flags?.dnd5e?.sourceId??item.flags?.[ID]?.laaruSource??(item.pack?item.uuid:''))?.replace(/^(Compendium\.[^.]+\.[^.]+)\.([^.]+)$/,'$1.Item.$2');
 export function counterspellProfile(item){
- const rules=sources[source(item)];if(!rules||String(item.system.source?.rules)!==rules)return null;
+ const edition=String(item.system.source?.rules);
+ const custom=item.type==='spell'&&item.system.identifier==='counterspell'&&item.system.level===3&&['2014','2024'].includes(edition)
+  &&item.system.activities?.some(a=>a.activation.type==='reaction'&&(edition==='2014'||a.type==='save'));
+ const rules=sources[source(item)]??(custom?edition:null);
+ if(!rules||edition!==rules)return null;
  return {counterspell:rules,trigger:'spellCast',activity:rules==='2014'?'check':'save',cost:'reaction',attackerRange:60,seeAttacker:true};
 }
 export function dispelMagicProfile(item){const rules={'Compendium.laaru-dnd5-hw.spells.Item.ZdDJVUlzYudd4nHO':'2014','Compendium.fifthpendium.spells.Item.phbsplDispelMagi':'2024'}[source(item)];return rules&&String(item.system.source?.rules)===rules?{dispelMagic:true,activity:'utility'}:null;}
@@ -28,7 +34,7 @@ export function spellSlotReceipt(actor,before){
 /** Ask the system for actual expenses. At-will/mastered/innate casts and item
  * charges do not use the single-slot allowance, even for leveled spells. */
 export async function validateSpellSlotLimit(activity,usage,casting){
- if(!casting||castingRules(activity)!=='2024'||!slotTurn(activity.actor))return;
+ if(!casting||castingRules(activity)!=='2024'||!slotTurn(activity.actor)||allowMultipleSpells())return;
  const history=activity.actor.getFlag(ID,'spellTurn');if(history?.turn!==slotTurn(activity.actor)||!history.entries.some(e=>e.slotSpent))return;
  const config=activity._prepareUsageConfig({...usage,create:false,consume:usage.consume===false?false:{...usage.consume,action:false}}),updates=await activity._prepareUsageUpdates(config,{returnErrors:true});
  if(!updates||Array.isArray(updates))return;
@@ -46,8 +52,9 @@ export async function refundSpellSlots(tx,key,activity,receipt,{castTransaction=
 }
 export async function observableSpell(activity){
  if(activity.item.getFlag(ID,'storedSpell')||activity.item.getFlag(ID,'spellObjectAttack')||activity.item.getFlag(ID,'mechanics')?.areaEvent||activity.item.getFlag(ID,'slowCompletion'))return false;
+ if(activity.flags?.[ID]?.monkSpell)return true;
  const discipline=activity.item.getFlag(ID,'elementalDiscipline');let properties=activity.item.system.properties;
  if(discipline?.spell){const native=await fromUuid(discipline.spell);properties=new Set(native?.system.properties??[]);if(discipline.noMaterialComponents)properties.delete('material');const subtle=activity.item.getFlag(ID,'metamagic')?.options.find(o=>o.option==='subtle-spell');if(subtle){properties.delete('vocal');properties.delete('somatic');}}
  return ['vocal','somatic','material'].some(p=>properties?.has?.(p));
 }
-export const counteredSpellLevel=activity=>Number(activity.item.getFlag(ID,'elementalDiscipline')?.spellLevel??activity.item.system.level??0)+Number(activity.item.getFlag('dnd5e','scaling')??0);
+export const counteredSpellLevel=activity=>Number(activity.flags?.[ID]?.monkSpell??activity.item.getFlag(ID,'elementalDiscipline')?.spellLevel??activity.item.system.level??0)+Number(activity.item.getFlag('dnd5e','scaling')??0);

@@ -1,5 +1,6 @@
 // Known identities from installed Laaru 3.72.5. Data only; no third-party executable code.
 export const laaruIdentities={
+ 'DulrpjBUeVVgrrNA':{pack:'spells',identifier:'tumannyj-shag--misty-step',mechanic:'misty-step'},
  'StfmqK1twVfukpa0':{pack:'classfeatures',identifier:'dobycha-ohotnikov-pobeditel-velikanov',mechanic:'giant-killer'},
  'C6sHdDGmCMo0cYHd':{pack:'classfeatures',identifier:'dobycha-ohotnikov-sokrushitel-ord',mechanic:'horde-breaker'},
  'pAQMJU5R9SGUmzHU':{pack:'classfeatures',identifier:'oboronitelnaya-taktika-pobeg-ot-ordy',mechanic:'escape-the-horde'},

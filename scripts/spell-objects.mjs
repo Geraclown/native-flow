@@ -3,7 +3,7 @@ import {handle} from './transport.mjs';
 import {nativeSummonRule} from './summon-rules.mjs';
 import {edition,recordedActivity,profile} from './library.mjs';
 import {canonicalUuid} from './compatibility.mjs';
-import {capture,fingerprint,turn,canSpend,spend,incapacitated,absent,combatFor,isRestoring} from './state.mjs';
+import {guardSnapshot,capture,fingerprint,turn,canSpend,spend,incapacitated,absent,combatFor,isRestoring} from './state.mjs';
 import {recordManagedSummon,syncManagedSummons} from './summons.mjs';
 import {distanceAt,convertRange} from './opportunity.mjs';
 
@@ -102,7 +102,7 @@ function validateObjectTarget(state,target){
 async function objectAttack(tx,actor,state,api,key){
  const targets=canvas.scene.tokens.filter(t=>{try{validateObjectTarget(state,t);return true;}catch{return false;}});
  if(!targets.length){tx.results.push({name:state.token.name,outcome:'Рядом нет цели для атаки'});return;}
- const before=fingerprint(capture(tx.scope)),clock=turn(),uuid=await api.choose(tx,key+':target',actor,'Духовное оружие · цель атаки',targets.map(t=>({id:t.uuid,name:t.name,img:t.texture.src})));unchanged(tx,before,clock);
+ const before=guardSnapshot(tx),clock=turn(),uuid=await api.choose(tx,key+':target',actor,'Духовное оружие · цель атаки',targets.map(t=>({id:t.uuid,name:t.name,img:t.texture.src})));unchanged(tx,before,clock);
  if(!uuid){if(key==='spell-object:command')throw Error('Атака отменена. Бонусное действие и перемещение восстановлены.');return;}const target=targets.find(t=>t.uuid===uuid);validateObjectTarget(state,target);
  await api.stage(tx,spiritualWeaponAttack(actor,state),[target],key);
 }
@@ -122,13 +122,13 @@ export async function useSpellObject(tx,a,api){
  if(state.object.kind==='flaming-sphere')return useFlamingSphere(tx,a,state,api);
  if(state.object.kind==='unseen-servant')return useServant(tx,a,state,api);
  if(state.object.edition==='2024'&&combatFor(a.actor)&&state.object.createdTurn===combatTurn())throw Error('Повторная атака духовного оружия доступна в последующие ходы.');
- const choices=[{id:'attack',name:'Атаковать · бонусное действие'},{id:'move-attack',name:'Переместить до 20 футов и атаковать'},{id:'move',name:'Только переместить до 20 футов'}],before=fingerprint(capture(tx.scope)),clock=turn();
+ const choices=[{id:'attack',name:'Атаковать · бонусное действие'},{id:'move-attack',name:'Переместить до 20 футов и атаковать'},{id:'move',name:'Только переместить до 20 футов'}],before=guardSnapshot(tx),clock=turn();
  const selected=await api.choose(tx,'spell-object:command',a.actor,a.item.name,choices);unchanged(tx,before,clock);if(!selected)return true;if(!choices.some(c=>c.id===selected))throw Error('Неизвестная команда магическому объекту.');
  let destination;if(selected!=='attack'){
   tx.destinations??={};destination=tx.destinations.spellObject??tx.position??await api.rpc(api.owner(a.actor),'maneuver-destination',{token:state.token.uuid,maximum:convertRange(20)});unchanged(tx,before,clock);if(!destination)throw Error('Перемещение отменено. Ресурс не потрачен.');validateObjectMove(state,destination,20);tx.destinations.spellObject=copy(destination);
  }
  await spend(a.actor,'bonus');api.recordAction(tx,a.actor,'bonus');
- if(destination){await state.token.move({...destination,action:'displace'},{nativeFlowObjectCommand:true,animate:true});await recordManagedSummon(state.token);tx.results.push({name:state.token.name,outcome:'Магический объект перемещён'});}
+ if(destination){await state.token.move({...destination,action:'nativeFlowForced'},{nativeFlowObjectCommand:true,animate:true});await recordManagedSummon(state.token);tx.results.push({name:state.token.name,outcome:'Магический объект перемещён'});}
  if(selected!=='move')await objectAttack(tx,a.actor,state,api,'spell-object:command');return true;
 }
 export function registerSpellObjects(){
@@ -156,14 +156,14 @@ function sphereCollision(token,destination){
 }
 async function useFlamingSphere(tx,a,state,api){
  if(state.object.rammedTurn===combatTurn())throw Error('После тарана шар больше не перемещается в этот ход.');
- const before=fingerprint(capture(tx.scope)),clock=turn();tx.destinations??={};
+ const before=guardSnapshot(tx),clock=turn();tx.destinations??={};
  const chosen=tx.destinations.spellObject??tx.position??await api.rpc(api.owner(a.actor),'maneuver-destination',{token:state.token.uuid,maximum:convertRange(30)});unchanged(tx,before,clock);if(!chosen)throw Error('Перемещение шара отменено. Ресурс не потрачен.');
  if(!['x','y','elevation'].every(k=>Number.isFinite(chosen[k])))throw Error('Выберите допустимое место перемещения шара.');
  const start=state.token._source;if(Math.hypot(chosen.x-start.x,chosen.y-start.y,chosen.elevation-start.elevation)<.01)throw Error('Выберите новое место шара. Бонусное действие не потрачено.');
  if(state.object.edition==='2024'){const level=canvas.scene.levels.get(chosen.level??state.token.level??canvas.level.id);if(!Number.isFinite(level?.elevation.base)||Math.abs(chosen.elevation-level.elevation.base)>.01)throw Error('Сфера должна закончить перемещение на полу выбранного уровня сцены.');}
  if(Math.abs(chosen.elevation-state.token._source.elevation)>convertRange(5)+.01)throw Error('Шар катится по полу и преодолевает препятствия не выше 5 футов.');
  const collision=sphereCollision(state.token,chosen),destination=collision?.position??chosen;validateObjectMove(state,destination,30,{obstacle:convertRange(5)});tx.destinations.spellObject=copy(chosen);
- await spend(a.actor,'bonus');api.recordAction(tx,a.actor,'bonus');await state.token.move({...destination,action:'displace'},{nativeFlowObjectCommand:true,animate:true});await recordManagedSummon(state.token);
+ await spend(a.actor,'bonus');api.recordAction(tx,a.actor,'bonus');await state.token.move({...destination,action:'nativeFlowForced'},{nativeFlowObjectCommand:true,animate:true});await recordManagedSummon(state.token);
  if(collision){await state.effect.setFlag(ID,'spellObject.rammedTurn',combatTurn());await api.areaHit(tx,{effect:state.effect,...copy(state.effect.getFlag(ID,'recipe').area)},[collision.target],'ram');}
  else tx.results.push({name:state.token.name,outcome:'Пылающий шар перемещён'});
  return true;
@@ -184,7 +184,7 @@ export async function servantTask({actor:uuid}){
  return foundry.applications.api.DialogV2.prompt({window:{title:'Невидимый слуга · простая задача'},content:'<p>Опишите простую работу с предметами: принести вещь, убрать, сложить одежду, подать пищу. Приказ останется в карточке и на слуге до следующей команды.</p><input name="task" type="text" maxlength="500" required>',ok:{label:'Приказать',callback:(_event,button)=>button.form.elements.task.value.trim()},rejectClose:false});
 }
 async function useServant(tx,a,state,api){
- const choices=[{id:'move',name:'Переместить до 15 футов'},{id:'task',name:'Поручить простую работу с предметом'},{id:'move-task',name:'Переместить и поручить работу'},{id:'door',name:'Открыть / закрыть незапертую дверь'},{id:'move-door',name:'Переместить и открыть / закрыть дверь'}],before=fingerprint(capture(tx.scope)),clock=turn();
+ const choices=[{id:'move',name:'Переместить до 15 футов'},{id:'task',name:'Поручить простую работу с предметом'},{id:'move-task',name:'Переместить и поручить работу'},{id:'door',name:'Открыть / закрыть незапертую дверь'},{id:'move-door',name:'Переместить и открыть / закрыть дверь'}],before=guardSnapshot(tx),clock=turn();
  const mode=await api.choose(tx,'servant:command',a.actor,a.item.name,choices);unchanged(tx,before,clock);if(!mode)return true;if(!choices.some(c=>c.id===mode))throw Error('Неизвестный приказ слуге.');
  const caster=canvas.scene.tokens.find(t=>t.actor?.uuid===a.actor.uuid);if(!caster)throw Error('Нужен токен заклинателя на сцене.');
  let destination,door,task;tx.destinations??={};
@@ -202,7 +202,7 @@ async function useServant(tx,a,state,api){
  }
  await spend(a.actor,'bonus');api.recordAction(tx,a.actor,'bonus');
  if(tooFar){await state.effect.delete();await syncManagedSummons();tx.results.push({name:state.token.name,outcome:'Приказ выводит слугу за пределы 60 футов от заклинателя. Заклинание окончено'});return true;}
- if(destination){await state.token.move({...destination,action:'displace'},{nativeFlowObjectCommand:true,animate:true});await state.token.object?.movementAnimationPromise;await recordManagedSummon(state.token);}
+ if(destination){await state.token.move({...destination,action:'nativeFlowForced'},{nativeFlowObjectCommand:true,animate:true});await state.token.object?.movementAnimationPromise;await recordManagedSummon(state.token);}
  if(task){await state.effect.setFlag(ID,'spellObject.task',tx.servantTask);tx.results.push({name:state.token.name,outcome:'Приказ: '+tx.servantTask});}
  if(door){tx.rogueDoors??=[];tx.rogueDoors.push({uuid:door.uuid,before:door.ds,after:door.ds===CONST.WALL_DOOR_STATES.OPEN?CONST.WALL_DOOR_STATES.CLOSED:CONST.WALL_DOOR_STATES.OPEN});await door.update({ds:tx.rogueDoors.at(-1).after});tx.results.push({name:state.token.name,outcome:'Дверь '+(door.ds===CONST.WALL_DOOR_STATES.OPEN?'открыта':'закрыта')});}
  if(destination&&!task&&!door)tx.results.push({name:state.token.name,outcome:'Слуга перемещён'});return true;

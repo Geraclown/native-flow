@@ -1,5 +1,5 @@
 import {ID} from './rules.mjs';
-import {capture,captureActor,fingerprint,turn,restore,isRestoring} from './state.mjs';
+import {guardSnapshot,capture,captureActor,fingerprint,turn,restore,isRestoring} from './state.mjs';
 import {choose,roll,persist} from './interaction.mjs';
 import {rpc,owner} from './transport.mjs';
 import {wildChoice} from './wild-magic.mjs';
@@ -33,7 +33,7 @@ export async function resolveWildReincarnation(tx,actor){
  // Otherwise immediate rebirth could conceal the death from their lifecycle.
  await reconcileEffects();const effect=wildReincarnationEffect(actor);if(!effect||!actor.statuses.has('dead'))return false;
  if(actor.type!=='character')throw new Error('Реинкарнации нужен родной лист персонажа с расовыми особенностями.');
- const key=`reincarnate:${actor.id}:${effect.id}`,before=fingerprint(capture(tx.scope)),expectedTurn=turn();
+ const key=`reincarnate:${actor.id}:${effect.id}`,before=guardSnapshot(tx),expectedTurn=turn();
  const willing=await choose(tx,key+':soul',actor,'Вернуться к жизни в новом теле?',[{id:'accept',name:'Душа свободна и согласна вернуться',img:actor.img},{id:'decline',name:'Остаться мёртвым'}]);unchanged(tx,before,expectedTurn);
  if(willing!=='accept'){await effect.delete();tx.results.push({name:actor.name,outcome:'Реинкарнация отклонена'});return false;}
  const sources=(await Promise.all(REINCARNATION_RACES.map(r=>fromUuid(r.uuid)))).filter(Boolean);

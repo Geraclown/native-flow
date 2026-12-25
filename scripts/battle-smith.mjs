@@ -1,5 +1,5 @@
 import {ID} from './rules.mjs';
-import {clone,actors,isRestoring,incapacitated,combatFor,canSpend,economy,turn,capture,fingerprint} from './state.mjs';
+import {guardSnapshot,clone,actors,isRestoring,incapacitated,combatFor,canSpend,economy,turn,capture,fingerprint} from './state.mjs';
 import {distanceAt,convertRange} from './opportunity.mjs';
 import {visible} from './conditions.mjs';
 import {recordManagedSummon} from './summons.mjs';
@@ -57,7 +57,7 @@ export function validateBattleSmith(a,targets=[]){
 export async function prepareSteelUsage(tx,a,usage,{choose}){
  if(!a.flags?.[ID]?.steelRevive)return null;validateBattleSmith(a);
  const rows=Object.entries(a.actor.system.spells).filter(([key,s])=>(/^spell[1-9]$/.test(key)||key==='pact')&&s.value>0&&Number(s.level??key.slice(5))>=1).map(([id,s])=>({id,name:`Ячейка ${s.level??id.slice(5)}-го уровня`,detail:'Осталось '+s.value}));
- const before=fingerprint(capture(tx.scope)),clock=turn(),selected=await choose(tx,'steel:revive-slot',a.actor,'Восстановить стального защитника',rows);if(clock!==turn()||before!==fingerprint(capture(tx.scope))){const e=Error('Участники изменились во время выбора ячейки.');e.nativeFlowConflict=true;throw e;}if(!rows.some(r=>r.id===selected))throw Error('Восстановление отменено.');
+ const before=guardSnapshot(tx),clock=turn(),selected=await choose(tx,'steel:revive-slot',a.actor,'Восстановить стального защитника',rows);if(clock!==turn()||before!==fingerprint(capture(tx.scope))){const e=Error('Участники изменились во время выбора ячейки.');e.nativeFlowConflict=true;throw e;}if(!rows.some(r=>r.id===selected))throw Error('Восстановление отменено.');
  return {activity:a.item.clone({[`system.activities.${a.id}.consumption`]:{spellSlot:false,targets:[{type:'attribute',target:'spells.'+selected+'.value',value:'1',scaling:{}}]}},{keepId:true}).system.activities.get(a.id),usage:{...usage,consume:{action:false,spellSlot:false,resources:true}}};
 }
 export async function beginSteelSummon(a){

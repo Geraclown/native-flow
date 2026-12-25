@@ -1,5 +1,5 @@
 import {nativeSummonRule} from './summon-rules.mjs';
-import {capture,fingerprint,turn} from './state.mjs';
+import {guardSnapshot,capture,fingerprint,turn} from './state.mjs';
 import {gm} from './transport.mjs';
 import {distanceAt,convertRange} from './opportunity.mjs';
 
@@ -20,7 +20,7 @@ function unchanged(tx,before,clock){if(turn()!==clock||fingerprint(capture(tx.sc
 export async function prepareConjureOrigin(activity,tx,{config={},rpc,owner}={}){
  if(nativeSummonRule(activity.item)?.control!=='elemental')return null;
  const caster=canvas.scene.tokens.find(t=>t.actor?.uuid===activity.actor.uuid);if(!caster)throw Error('Для призыва нужен токен заклинателя.');
- const before=fingerprint(capture(tx.scope)),clock=turn(),maximum=convertRange(Number(activity.range.value)||0,activity.range.units),saved=tx.summonElement;
+ const before=guardSnapshot(tx),clock=turn(),maximum=convertRange(Number(activity.range.value)||0,activity.range.units),saved=tx.summonElement;
  const point=config.elementOrigin??saved?.point??await rpc(owner(activity.actor),'maneuver-destination',{token:caster.uuid,maximum});unchanged(tx,before,clock);
  validateConjureOrigin(activity,point);
  let element=saved?.element;
@@ -48,7 +48,7 @@ export async function validateConjureSource(activity,source,tx,{rpc}={}){
  if(nativeSummonRule(activity.item)?.control!=='elemental')return;
  const chosen=tx.summonElement;if(!chosen)throw Error('Не выбрана область стихии.');
  const element=ELEMENT_SOURCES[source.uuid];if(element){if(element!==chosen.element)throw Error('Элементаль не соответствует выбранной стихии.');return;}
- const key='summon-element-source:'+source.uuid,before=fingerprint(capture(tx.scope)),clock=turn();let answer=tx.choices[key];
+ const key='summon-element-source:'+source.uuid,before=guardSnapshot(tx),clock=turn();let answer=tx.choices[key];
  if(!answer){answer=await rpc(gm(),'choose',{actor:activity.actor.uuid,title:'Мастер · '+source.name+' соответствует выбранной стихии?',choices:[{id:'yes',name:'Да, соответствует'},{id:'no',name:'Нет'}]});unchanged(tx,before,clock);tx.choices[key]=answer;}
  if(answer!=='yes')throw Error('Мастер не подтвердил соответствие элементаля. Ресурсы не потрачены.');
 }

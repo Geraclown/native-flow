@@ -8,7 +8,7 @@ import {ID} from './rules.mjs';
 import {armorerAttackOptions} from './armorer.mjs';
 import {familiarDeliveryToken} from './familiar.mjs';
 export const activityOrigin=activity=>artilleristOrigin(activity)??familiarDeliveryToken(activity)??canvas.scene.tokens.find(t=>t.actor?.uuid===activity.actor.uuid);
-import {edition,profile,identifier,equipped,spellLike,castsSpell,isSorcererSpell} from './library.mjs';
+import {edition,profile,identifier,equipped,spellLike,castsSpell,isSorcererSpell,activityProfile} from './library.mjs';
 const any=(actor,list)=>list.some(s=>actor.statuses.has(s));
 // Read only declared boolean rules. Imported expressions are never executed.
 export const rollRulePath=path=>/^(?:(?:advantage|disadvantage)\.(?:all|attack\.(?:all|mwak|rwak|msak|rsak)|(?:ability\.)?save\.(?:all|str|dex|con|int|wis|cha)|ability\.check\.(?:all|str|dex|con|int|wis|cha)|skill\.(?:all|[a-z]{3}))|grants\.(?:advantage|disadvantage|noAdvantage)\.attack\.(?:all|mwak|rwak|msak|rsak)|grants\.noCritical\.all|magicResistance\.(?:all|save\.all)|superSaver\.(?:str|dex|con|int|wis|cha))$/.test(path);
@@ -50,7 +50,7 @@ export function saveOptions(activity,target,ability){
  // Several books distinguish spells from other magical effects. The legacy
  // shared flag alone does not encode that distinction.
  const magicSave=rollRule(target.actor,'magicResistance.all','magicResistance.save.all')&&(spell||magical&&Array.from(target.actor.allApplicableEffects()).some(e=>e.active&&['spellguard-shield','robe-of-the-archmagi'].includes(identifier(e.parent))));
- return {advantage:hunterFearSave(activity,target)||spell&&target.actor.items.some(i=>profile(i).spellSaveAdvantage)||ability==='dex'&&dodging(target.actor)||rollRule(target.actor,'advantage.all','advantage.save.all',`advantage.save.${ability}`,'advantage.ability.save.all',`advantage.ability.save.${ability}`)||magicSave,
+ return {advantage:magical&&target.actor.effects.some(e=>e.active&&e.getFlag(ID,'aura')?.ebonCircle)||hunterFearSave(activity,target)||spell&&target.actor.items.some(i=>profile(i).spellSaveAdvantage)||ability==='dex'&&dodging(target.actor)||rollRule(target.actor,'advantage.all','advantage.save.all',`advantage.save.${ability}`,'advantage.ability.save.all',`advantage.ability.save.${ability}`)||magicSave,
   disadvantage:castsSpell(activity)&&target.actor.effects.some(e=>e.active&&e.getFlag(ID,'recipe')?.spellSaveDisadvantage&&e.getFlag(ID,'sourceActor')===activity.actor.uuid)||rollRule(target.actor,'disadvantage.all','disadvantage.save.all',`disadvantage.save.${ability}`,'disadvantage.ability.save.all',`disadvantage.ability.save.${ability}`)};
 }
 export function contextualDamage(actor,damages,options){
@@ -105,6 +105,43 @@ export function validateAreaRange(activity,data){
   if(points.some(p=>p.x<source.x-.1||p.x>source.x+source.width*size+.1||p.y<source.y-.1||p.y>source.y+source.height*size+.1||Math.abs(p.elevation-source.elevation)>.1))throw new Error('Область с дальностью «на себя» должна исходить от вашего токена.');
  }else if(limit&&points.some(p=>distanceAt(source,p)>limit+.05))throw new Error(`Центр или начало области вне дальности (${limit} ${canvas.scene.grid.units}). Ресурсы не потрачены.`);
 }
+// Several compendiums describe the choice in prose but store only the template.
+// Laaru uses a translated slug followed by "--" and the original identifier.
+const chosenAreas=new Set(['mass-cure-wounds','slow','destructive-wave','word-of-radiance','wither-and-bloom','holy-aura','pass-without-trace']);
+const excludesUndead2014=new Set(['cure-wounds','healing-word','mass-cure-wounds','mass-healing-word','prayer-of-healing','heal','mass-heal','power-word-heal','healing-spirit','spare-the-dying','lay-on-hands','preserve-life']);
+const corpseSpells=new Set(['revivify','raise-dead','resurrection','true-resurrection','reincarnate','reanimate','animate-dead','create-undead','gentle-repose','speak-with-dead','danse-macabre','soul-cage']);
+const automaticAreas=new Set(['spellfire-storm','cacophonic-shield','spirit-guardians','sleep']);
+const livingOnlyTypes=new Set(['attack','save','damage','heal']);
+export function targetPolicy(a){
+ const item=a.item, id=identifier(item).split('--').at(-1), legacy=edition(item)==='2014';
+ const p=activityProfile(a),affects=a.target?.affects??{},template=!!a.target?.template?.type;
+ const spell=item.type==='spell'||!!item.getFlag(ID,'storedSpell');
+ const healOne=spell&&a.type==='heal'&&['healing-spirit','aura-of-vitality'].includes(id);
+ const selectedArea=template&&!p.area&&!p.sleep&&!automaticAreas.has(id)&&(
+  healOne||(spell&&(chosenAreas.has(id)||id==='weird'&&!legacy))||
+  (affects.choice===true&&['creature','enemy','ally'].includes(affects.type))
+ );
+ let limit=0;
+ if(healOne)limit=1;
+ else if(spell&&['mass-cure-wounds','mass-healing-word','slow'].includes(id))limit=6;
+ else if(spell&&id==='prayer-of-healing')limit=legacy?6:5;
+ else if(selectedArea&&Number.isInteger(Number(affects.count))&&Number(affects.count)>0)limit=Number(affects.count);
+ const corpse=corpseSpells.has(id)||!!p.revive||!!p.resurrect;
+ const living=!corpse&&(selectedArea||livingOnlyTypes.has(a.type)||affects.type==='creature'||!!p.projectiles||!!p.sleep);
+ return {selectedArea,limit,living,corpse,only:p.targetType,
+  excludes:legacy&&excludesUndead2014.has(id)?['undead','construct']:p.excludedTypes,
+  creature:selectedArea||(spell&&a.type==='heal'&&!corpse)};
+}
+// Zero HP can mean unconscious or stable. Both are valid healing targets.
+export const deadActor=actor=>!!actor?.statuses?.has('dead');
+export function invalidTarget(policy,actor){
+ if(!actor)return 'Существо недоступно.';
+ if(policy.living&&deadActor(actor))return 'Существо мертво.';
+ if(policy.creature&&(nonCreatureSpellObject(actor)||cannonActor(actor)))return 'Нужно выбрать существо.';
+ const type=actor.system.details?.type?.value;
+ if((policy.only&&type!==policy.only)||policy.excludes?.includes(type))return 'Способность не действует на этот тип существа.';
+ return null;
+}
 export function areaContains(activity,data,regions,token){
  if(nonCreatureSpellObject(token.actor)||cannonActor(token.actor)&&activity.target.affects.type==='creature')return false;
  if(absent(token.actor,token.parent.id))return false;
@@ -143,7 +180,7 @@ export function frightenedMovementAllowed(token,path){
  const sources=frightenedSources(token.actor);if(!sources.length)return true;
  let from={x:token.x,y:token.y,elevation:token.elevation??0,width:token.width,height:token.height,depth:token.depth??1};
  for(const point of path){
-  const to={...from,...point},forced=point.teleport||CONFIG.Token.movement.actions[point.action]?.teleport||['displace','fall','catForce'].includes(point.action);
+  const to={...from,...point},forced=point.teleport||CONFIG.Token.movement.actions[point.action]?.teleport||['displace','fall','catForce','nativeFlowForced'].includes(point.action);
   if(!forced){
    const steps=Math.max(1,Math.ceil(Math.max(Math.hypot(to.x-from.x,to.y-from.y)/(canvas.scene.grid.size/4),Math.abs(to.elevation-from.elevation)/(canvas.scene.grid.distance/4))));let previous=from;
    for(let n=1;n<=steps;n++){const next={...to,x:from.x+(to.x-from.x)*n/steps,y:from.y+(to.y-from.y)*n/steps,elevation:from.elevation+(to.elevation-from.elevation)*n/steps};if(sources.some(source=>distanceAt(next,source)<distanceAt(previous,source)-.01))return false;previous=next;}

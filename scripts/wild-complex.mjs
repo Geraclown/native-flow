@@ -1,6 +1,6 @@
 import {ID} from './rules.mjs';
 import {primaryActivity} from './library.mjs';
-import {capture,fingerprint,turn} from './state.mjs';
+import {guardSnapshot,capture,fingerprint,turn} from './state.mjs';
 import {convertRange} from './opportunity.mjs';
 import {applyEffects} from './effects.mjs';
 import {roll,persist} from './interaction.mjs';
@@ -40,13 +40,13 @@ export async function resolveWildComplex(tx,feature,value,key,{stage}){
  const flumph=value===37||value===38,modron=value===5||value===6,actor=feature.actor,a=primaryActivity(feature),event=`${key}:${Math.ceil(value/2)}`;
  let uuid=flumph?WILD_CREATURES.flumph:WILD_CREATURES.unicorn;
  if(modron){
-  const before=fingerprint(capture(tx.scope)),expectedTurn=turn(),sources=(await Promise.all(WILD_CREATURES.modrons.map(uuid=>fromUuid(uuid,{strict:false})))).filter(Boolean);
+  const before=guardSnapshot(tx),expectedTurn=turn(),sources=(await Promise.all(WILD_CREATURES.modrons.map(uuid=>fromUuid(uuid,{strict:false})))).filter(Boolean);
   uuid=await wildChoice(tx,`wild-modron:${key}`,actor,'Мастер · Выберите модрона',sources.map(s=>({id:s.uuid,name:s.name,img:s.img})),{gmOnly:true,required:true});unchanged(tx,before,expectedTurn);
   if(!uuid)throw new Error('Выбор модрона отменён. Действие будет восстановлено.');
  }
  const source=await fromUuid(uuid),count=flumph?(await roll(tx,`wild-flumph-count:${key}`,{actor:actor.uuid,kind:'formula',formula:'1d6',label:'Число фламфов'}))[0].total:1;
  if(!Number.isInteger(count)||count<1||count>6)throw new Error('Недопустимое число существ дикой магии.');
- const template=await ensureSummonTemplate(source,null),before=fingerprint(capture(tx.scope)),expectedTurn=turn();tx.wildSummons??={};
+ const template=await ensureSummonTemplate(source,null),before=guardSnapshot(tx),expectedTurn=turn();tx.wildSummons??={};
  let saved=tx.wildSummons[event];
  if(!saved||saved.source!==uuid||saved.positions.length!==count){
   const positions=await rpc(gm(),'native-summon-placement',{actor:actor.uuid,template:template.uuid,count});unchanged(tx,before,expectedTurn);

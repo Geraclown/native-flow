@@ -62,9 +62,13 @@ export async function prepareBardUsage(tx,a,usage,{choose}){
 export function registerBardRecovery(){
  const proto=CONFIG.Item.dataModels.feat.prototype,native=proto.recoverUses;if(native.nativeFlowBard)return;
  proto.recoverUses=function(periods,data){
-  const item=this.parent,rule=bardRule(item),actor=item?.actor,map=periods instanceof Map?new Map(periods):new Map((periods??[]).map(p=>[p,1]));
-  if(rule?.[0]==='inspiration'&&map.has('sr')&&level(actor)>=5&&feature(actor,'font',rule[1]))map.set('lr',map.get('sr'));
-  return native.call(this,map,data);
+  // Keep the system's native type (array on 5.x, counts in a Map on 6.x).
+  const item=this.parent,rule=bardRule(item);
+  if(rule?.[0]==='inspiration'&&level(item.actor)>=5&&feature(item.actor,'font',rule[1])){
+   if(periods instanceof Map&&periods.has('sr')&&!periods.has('lr'))periods=new Map(periods).set('lr',periods.get('sr'));
+   else if(Array.isArray(periods)&&periods.includes('sr')&&!periods.includes('lr'))periods=[...periods,'lr'];
+  }
+  return native.call(this,periods,data);
  };proto.recoverUses.nativeFlowBard=true;
 }
 export function superiorRecovery(actor){

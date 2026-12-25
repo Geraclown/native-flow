@@ -1,12 +1,26 @@
+import {hasReactions} from './reaction-chat.mjs';
 import {ID,escapeHTML as esc} from './rules.mjs';
 import {freshD20} from './d20-reroll.mjs';
 import {handle,rpc,gm,owner,isGM} from './transport.mjs';
-import {clone,capture,fingerprint,turn,actors,snapshotActorData} from './state.mjs';
+import {clone,capture,fingerprint,turn,actors,snapshotActorData,guardSnapshot,rollbackInterruption} from './state.mjs';
 import {choiceDialog} from './choice-dialog.mjs';
 import {recordedActivity,profile} from './library.mjs';
 import {visible} from './conditions.mjs';
 import {pickManeuverDestination} from './targeting.mjs';
 const pending=new Map(),rolling=new Set();let actions={};
+// Auto Damage Rolls schedules damage for both usage and attack callbacks.
+// Only mark disposable activities belonging to this execution. A roll from
+// the actor sheet may share the very same UUID, even during the same tick.
+const managedDamage=new WeakSet();
+const autoDamage=()=>game.modules.get('dnd-auto-damage-rolls')?.active;
+function registerDamageGuard(){
+Hooks.on('dnd5e.postUseActivity',(a,usage)=>{
+ if(autoDamage()&&usage?.nativeFlowBypass&&usage.subsequentActions===false&&a?.item&&a.item!==a.actor?.items.get(a.item.id))managedDamage.add(a);
+});
+Hooks.on('dnd5e.preRollDamageV2',(config,dialog,message)=>{
+ if(managedDamage.has(config.subject)&&!config.nativeFlowRoll&&dialog?.configure===false&&message?.create!==false)return false;
+});
+}
 const portentReservations=new Map();
 const portentTurn=()=>game.combat?.started?`${game.combat.id}:${game.combat.round}:${game.combat.turn}`:null;
 const portentFeature=actor=>actor?.items.find(i=>profile(i).passive==='portentRest');
@@ -23,7 +37,7 @@ async function selectPortent(tx,key,spec){
  if(!['attack','save','check','concentration'].includes(spec.kind))return null;
  tx.portents??={};if(Object.hasOwn(tx.portents,key))return tx.portents[key];
  const roller=fromUuidSync(spec.actor),scope=tx.scope??[tx.actor],sources=actors().filter(a=>scope.includes(a.uuid)&&portentAvailable(a,roller));
- const expected=fingerprint(capture(scope)),expectedTurn=turn();
+ const expected=guardSnapshot(tx,capture(scope)),expectedTurn=turn();
  for(const source of sources){
   const choiceKey=`portent:${key}:${source.id}`,feature=portentFeature(source),choices=portentDice(source).map(d=>({id:d.id,name:`${feature.name}: ${d.value}`,img:feature.img,detail:`${roller.name} · ${spec.label??labels[spec.kind]} · заменить к20 до броска`}));
   let selected=null;
@@ -128,7 +142,28 @@ export async function transaction(message){
  // Recover from the card's reference and the last recorded state, never live HP.
  return data?{...data,vault:ref.vault,checkpoint:data.checkpoint??data.before}:data;
 }
-const projection=tx=>({id:tx.id,vault:tx.vault,status:tx.status,actor:tx.actor,requests:(tx.requests??[]).map(({id,actor,label,status})=>({id,actor,label,status}))});
+const projection=tx=>({reactions:hasReactions(tx),id:tx.id,vault:tx.vault,status:tx.status,actor:tx.actor,requests:(tx.requests??[]).map(({id,actor,label,status})=>({id,actor,label,status}))});
+// A correction must restore the previous completed result, not refund the
+// original cast. A cancelled first use must never expose another undo button.
+export async function interrupt(tx,error,previous){
+ let restored=false;
+ try{restored=await rollbackInterruption(tx,previous?.after);}
+ catch(cause){console.warn('Native Flow | Не удалось безопасно отменить действие',cause);}
+ if(restored){
+  if(previous){
+   error.message='Пересчёт прерван. Предыдущий результат сохранён.';
+   await persist({...previous,message:tx.message});
+   return;
+  }
+  tx.status='undone';tx.interruption=error.message;tx.requests=[];tx.reactionOffers=[];
+  error.message='Действие прервано. Расходы отменены.';
+ }else{
+  tx.status='interrupted';
+  error.message='Действие прервано. Состояние изменилось, безопасный возврат не подтверждён. Мастеру нужно проверить расходы.';
+  tx.error=error.message;
+ }
+ await persist(tx);
+}
 export async function persist(tx){
  if(tx.status!=='interrupted')tx.checkpoint=capture(tx.scope??[tx.actor]);
  const {message,...data}=tx;await game.messages.get(tx.vault).update({[`flags.${ID}.journal`]:await encodeJournal(data)});
@@ -137,11 +172,14 @@ export async function persist(tx){
 }
 const labels={check:'Проверка',attack:'Атака',attackBonus:'Бонус к атаке',damage:'Урон',save:'Спасбросок',concentration:'Концентрация',formula:'Дополнительный урон'};
 function render(tx){
+ if(tx.status==='undone'&&tx.interruption)return `<section class="nf-core-card"><header><img src="${esc(tx.img)}"><strong>${esc(tx.name)}</strong></header><p>Действие прервано. Расходы отменены.</p></section>`;
  const rolls=Object.entries(tx.rolls??{}).map(([key,list])=>`<div class="nf-core-roll"><span>${esc(tx.rollLabels?.[key]??labels[key.split(':')[0]]??'Бросок')}</span>${list.map((r,index)=>r.private?'<small>Скрытый бросок</small>':`<details><summary><strong>${tx.rollOverrides?.[key]?.rolls?.[index]?.total??tx.rollOverrides?.[key]?.total??r.total}</strong><small>${esc(tx.rollOverrides?.[key]?.rolls?.[index]?.formula??tx.rollOverrides?.[key]?.formula??r.formula)}</small></summary>${tx.rollOverrides?.[key]?.rolls?.[index]?.html??tx.rollOverrides?.[key]?.html??r.html}</details>`).join('')}</div>`).join('');
- const results=(tx.results??[]).map(r=>`<div class="nf-core-result ${esc(r.outcome??'')}"><span>${esc(r.name)}</span><strong>${esc(({hit:'Попадание',critical:'Критическое попадание',miss:'Промах',save:'Спасбросок успешен',fail:'Спасбросок провален',effect:'Эффект применён',blocked:'Заблокировано'})[r.outcome]??r.outcome??'')}</strong>${r.attack!==undefined&&!r.privateAttack?`<small>Итог атаки: ${r.attack}</small>`:''}${r.survived?`<small>Падение до 0 предотвращено · восстановлено ${r.recovered} HP</small>`:''}${r.disarmed?`<small>Выбито оружие: ${esc(r.disarmed)}</small>`:''}${r.absorbed?`<small>Магическая защита поглотила: ${r.absorbed}</small>`:''}${r.applied!==undefined?`<span>${r.applied<0?'Лечение':'Урон'}: <b>${Math.abs(r.applied)}</b>${r.temp?` · временные HP ${r.temp>0?'+':''}${r.temp}`:''}</span>`:''}</div>`).join('');
+ const results=(tx.results??[]).map(r=>`<div class="nf-core-result ${esc(r.outcome??'')}"><span>${esc(r.name)}</span><strong>${esc(({hit:'Попадание',critical:'Критическое попадание',miss:'Промах',save:'Спасбросок успешен',fail:'Спасбросок провален',effect:'Эффект применён',blocked:'Заблокировано'})[r.outcome]??r.outcome??'')}</strong>${r.attack!==undefined&&!r.privateAttack?`<small>Итог атаки: ${r.attack}</small>`:''}${r.survived?`<small>Падение до 0 предотвращено · восстановлено ${r.recovered} HP</small>`:''}${r.disarmed?`<small>Выбито оружие: ${esc(r.disarmed)}</small>`:''}${r.absorbed?`<small>Магическая защита поглотила: ${r.absorbed}</small>`:''}${r.applied!==undefined?`<span>${r.healing||r.applied<0?'Лечение':'Урон'}: <b>${Math.abs(r.applied)}</b>${r.temp?` · временные HP ${r.temp>0?'+':''}${r.temp}`:''}</span>`:''}</div>`).join('');
  const requests=(tx.requests??[]).filter(r=>tx.status==='awaiting_rolls'&&r.status==='pending').map(r=>`<button type="button" data-nfc-roll="${r.id}" data-actor="${esc(r.actor)}">${esc(r.label)}</button>`).join('')+(tx.status==='awaiting_rolls'?'<div data-gm-only><button data-nfc-cancel>Отменить ожидание и действие</button></div>':'');
  const buttons=['complete','interrupted'].includes(tx.status)?`<div class="nf-core-controls" data-gm-only>${Object.entries(tx.rolls??{}).filter(([key])=>tx.status==='complete'&&!tx.periodic&&(!tx.common||tx.common==='native-fall'&&key==='damage:fall')&&['attack','attackBonus','damage','save','concentration','check'].includes(key.split(':')[0])).map(([key])=>`<button data-nfc-correct="${esc(key)}">Перебросить: ${esc(tx.rollLabels?.[key]??labels[key.split(':')[0]])}</button>`).join('')}${tx.areaKind==='web'&&!tx.common?'<button data-nfc-web-ignite title="Мастер отмечает настоящий внешний огонь — например факел. Заклинание и ресурс не создаются.">Отметить огонь</button>':''}<button data-nfc-undo>Отменить действие</button></div>`:'';
- return `<section class="nf-core-card"><header><img src="${esc(tx.img)}"><strong>${esc(tx.name)}</strong></header>${rolls}${results}${requests}${tx.notices?.length?`<details class="nf-core-notice"><summary>Часть правил требует мастера</summary><p>${tx.notices.map(esc).join("<br>")}</p></details>`:""}${tx.error?`<p class="nf-core-error">${esc(tx.error)}</p>`:''}${tx.status==='undone'?'<p>Действие отменено</p>':''}${buttons}</section>`;
+ const answers=(tx.reactionLog??[]).map(o=>`<small class="nf-response-result"><i class="fa-solid fa-reply"></i> ${esc(o.name)}</small>`).join('');
+ const progress=tx.status==='running'&&!rolls&&!results&&!requests?'<small role="status">Выполняется действие…</small>':'';
+ return `<section class="nf-core-card"><header><img src="${esc(tx.img)}"><strong>${esc(tx.name)}</strong></header>${progress}${answers}${rolls}${results}${requests}${tx.error?`<p class="nf-core-error">${esc(tx.error)}</p>`:''}${tx.status==='undone'?'<p>Действие отменено</p>':''}${buttons}</section>`;
 }
 export async function createCard(tx){
  const vault=await ChatMessage.create({content:'<p>Журнал действия Native Flow</p>',whisper:game.users.filter(u=>u.isGM).map(u=>u.id),flags:{[ID]:{internal:true,journal:await encodeJournal(tx)}}});
@@ -160,7 +198,13 @@ async function perform(spec,configure){
  config.nativeFlowRoll=spec.requestKey??foundry.utils.randomID();spec.requestKey=config.nativeFlowRoll;
  try{
  if(spec.repeatData){const repeated=freshD20(spec.repeatData,spec.repeatExtra??0);if(config.nativeFlowBindingApplied){repeated.options.advantage=true;delete repeated.options.advantageMode;repeated.configureModifiers();repeated.resetFormula();}if(config.nativeFlowPortent)replacePortentDie(repeated,config.nativeFlowPortent);await repeated.evaluate();rolls=[repeated];}
- else if(spec.kind==='attack')rolls=await activity.rollAttack(config,dialog,message);
+ else if(spec.kind==='attack'){
+  if(autoDamage()){
+   if(activity.item===actor.items.get(activity.item.id))activity=activity.item.clone({},{keepId:true}).system.activities.get(activity.id);
+   managedDamage.add(activity);
+  }
+  rolls=await activity.rollAttack(config,dialog,message);
+ }
  else if(spec.kind==='damage')rolls=await activity.rollDamage(config,dialog,message);
  else if(spec.kind==='save')rolls=await actor.rollSavingThrow(config,dialog,message);
  else if(spec.kind==='check'&&config.nativeFlowInitiative){const initiative=actor.getInitiativeRollConfig(config);if(initiative.options?.fixed!==undefined){const fixed=new CONFIG.Dice.BasicRoll(String(initiative.options.fixed),initiative.data,initiative.options);await fixed.evaluate();rolls=[fixed];}else rolls=await CONFIG.Dice.D20Roll.build({...config,subject:actor,rolls:[initiative],hookNames:['initiativeDialog','abilityCheck','d20Test']},dialog,message);}
@@ -194,6 +238,42 @@ function expectedConsumption(snapshot,cost){
  else actor.items.find(i=>i._id===cost.id).system.quantity=cost.quantity;
  return expected;
 }
+// If a separate event kills an untouched target of a group spell while the
+// dice are rolling, it must stay dead even after undo. All unrelated edits,
+// including movement, costs and non-death effects, still trip the usual guard.
+function skipNewlyDead(tx,key,expected,current){
+ if(tx.after||!tx.before||!tx.paid||tx.itemData?.type!=='spell'||!(tx.targets?.length>1)||
+    !(key==='damage:main'||key.startsWith('save:main:'))||current.length!==expected.length)return false;
+ const statuses=new Set(['dead','bloodied','unconscious','stable','prone']);
+ const withoutDeath=row=>{
+  const data=clone(row);
+  delete data.data.system.attributes.hp.value;delete data.data.system.attributes.hp.temp;
+  data.data.effects=data.data.effects.filter(e=>!e.statuses?.length||!e.statuses.every(s=>statuses.has(s)));
+  return fingerprint(data);
+ };
+ const gone=new Set(),changes=[];
+ for(const row of current){
+  const old=expected.find(r=>r.uuid===row.uuid);
+  if(!old)return false;
+  const start=fingerprint(old);
+  if(start===fingerprint(row))continue;
+  const ids=row.tokens.filter(t=>tx.targets.includes(t.uuid)).map(t=>t.uuid);
+  if(!ids.length||row.uuid===tx.actor||row.data.system.attributes.hp?.value!==0||
+     !row.data.effects.some(e=>!e.disabled&&e.statuses?.includes('dead'))||
+     old.data.effects.some(e=>!e.disabled&&e.statuses?.includes('dead'))||
+     withoutDeath(old)!==withoutDeath(row))return false;
+  for(const snapshot of [tx.before,tx.paid]){
+   const index=snapshot.findIndex(r=>r.uuid===row.uuid);
+   if(index<0||fingerprint(snapshot[index])!==start)return false;
+   changes.push({snapshot,index,row});
+  }
+  ids.forEach(id=>gone.add(id));
+ }
+ if(!gone.size||gone.size===tx.targets.length)return false;
+ for(const {snapshot,index,row} of changes)snapshot[index]=clone(row);
+ tx.targets=tx.targets.filter(id=>!gone.has(id));
+ return true;
+}
 export async function roll(tx,key,spec){
  tx.usedRolls??={};tx.usedRolls[key]=true;
  if(actions.prepareD20)spec=await actions.prepareD20(tx,key,spec);
@@ -217,14 +297,26 @@ export async function roll(tx,key,spec){
  if(portent)spec={...spec,config:{...spec.config,nativeFlowPortent:portent}};
  const actor=fromUuidSync(spec.actor),user=owner(actor);
  let result;const before=capture(tx.scope??[tx.actor]),expectedTurn=turn();
+ try{
  if(tx.manual&&spec.kind!=='formula'){
   const id=foundry.utils.randomID(),req={...spec,id,status:'pending',label:`${spec.label??labels[spec.kind]} · ${actor.name}`};
   tx.requests??=[];tx.requests.push(req);tx.status='awaiting_rolls';
   const promise=new Promise((resolve,reject)=>{pending.set(id,{actor:actor.uuid,resolve,reject,tx,timer:setTimeout(()=>{pending.delete(id);reject(new Error('Время ожидания броска истекло.'));},600000)});});
   await persist(tx);result=await promise;req.status='complete';tx.status='running';
  }else result=await rpc(user,'evaluate',{spec,configure:false});
- const expected=fingerprint(expectedConsumption(before,attackConsumption(spec,result[0],before)));
- if(expectedTurn!==turn()||fingerprint(capture(tx.scope??[tx.actor]))!==expected){const error=new Error('Участник или ход изменился во время ожидания броска. Действие остановлено; мастер должен проверить расход ресурсов.');error.nativeFlowConflict=true;throw error;}
+ }catch(error){
+  // A GM cancellation or a lost client may arrive after an independent edit.
+  if(expectedTurn!==turn()||fingerprint(capture(tx.scope??[tx.actor]))!==fingerprint(before)){
+   guardSnapshot(tx,before);error.nativeFlowConflict=true;
+  }
+  throw error;
+ }
+ const expected=expectedConsumption(before,attackConsumption(spec,result[0],before));
+ const current=capture(tx.scope??[tx.actor]);
+ if(expectedTurn!==turn()||(fingerprint(current)!==fingerprint(expected)&&!skipNewlyDead(tx,key,expected,current))){
+  guardSnapshot(tx,expected);
+  const error=new Error('Участник или ход изменился во время ожидания броска.');error.nativeFlowConflict=true;throw error;
+ }
  await spendPortent(portent,`${tx.id}:${key}`);
  for(const r of result){const effect=r.options?.nativeFlowOnceEffect&&fromUuidSync(r.options.nativeFlowOnceEffect,{strict:false});if(effect?.parent?.uuid===spec.actor)await effect.delete();}
  if(spec.kind==='check'&&spec.config?.skill==='ste')await recordSupremeSneak(actor,result);
@@ -245,6 +337,7 @@ export async function submit(messageId,requestId,{configure=true}={}){
  catch(e){ui.notifications.warn(e.message);throw e;}finally{rolling.delete(requestId);}
 }
 export function registerInteraction(){
+ registerDamageGuard();
  handle('portent-native-prepare',({actor,kind},user)=>actions.enqueue(async()=>{
   const roller=fromUuidSync(actor);if(!roller?.testUserPermission(user,'OWNER')||!['attack','save','check','concentration'].includes(kind))throw new Error('Нет доступа к этому броску.');
   const sources=actors().filter(a=>portentAvailable(a,roller));if(!sources.length)return null;

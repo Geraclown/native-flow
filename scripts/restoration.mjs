@@ -1,5 +1,5 @@
 import {ID} from './rules.mjs';
-import {capture,fingerprint,turn,clone,deleteEffects} from './state.mjs';
+import {guardSnapshot,capture,fingerprint,turn,clone,deleteEffects} from './state.mjs';
 import {rpc,gm} from './transport.mjs';
 
 const sources={SbBquXD3ciRsDLsk:'lesser',lFqzcFBz3F0u96i1:'greater',Ppe5e5OG42FL2kEH:'heal',phbsplLesserRest:'lesser',phbsplGreaterRes:'greater',phbsplHeal000000:'heal'};
@@ -15,7 +15,7 @@ const reduction=(e,path)=>rawChanges(e).some(c=>c.key===path&&negative(c));
 const hpReduction=e=>reduction(e,'system.attributes.hp.max')||reduction(e,'system.attributes.hp.tempmax');
 const label=id=>game.i18n.localize(CONFIG.statusEffects.find(s=>s.id===id)?.name??id);
 function guard(tx,before,clock){if(clock!==turn()||before!==fingerprint(capture(tx.scope))){const error=Error('Цель изменилась во время выбора восстанавливаемого эффекта.');error.nativeFlowConflict=true;throw error;}}
-async function select(tx,key,actor,title,choices,choose){const before=fingerprint(capture(tx.scope)),clock=turn(),value=await choose(tx,key,actor,title,choices);guard(tx,before,clock);return value;}
+async function select(tx,key,actor,title,choices,choose){const before=guardSnapshot(tx),clock=turn(),value=await choose(tx,key,actor,title,choices);guard(tx,before,clock);return value;}
 
 /** A cured condition is removed without deleting unrelated conditions, bonuses,
  * damage or duration carried by the same native ActiveEffect. */
@@ -67,7 +67,7 @@ export function restorationChoices(actor,kind,{edition='2014'}={}){
 async function adjudicatedEffect(tx,key,a,target,kind){
  const effects=applied(target).filter(e=>!e.statuses.has('concentrating'));
  if(!effects.length)return null;
- const before=fingerprint(capture(tx.scope)),clock=turn();let answer;
+ const before=guardSnapshot(tx),clock=turn();let answer;
  if(Object.hasOwn(tx.choices,key))answer=tx.choices[key];
  else {answer=await rpc(gm(),'choose',{actor:target.uuid,title:`Мастер · ${kind==='lesser'?'болезнь':'проклятие или снижение характеристики / максимума хитов'}: выберите соответствующий эффект`,choices:effects.map(e=>({id:e.uuid,name:e.name,img:e.img,detail:e.parent.name}))});tx.choices[key]=answer??null;}
  guard(tx,before,clock);if(answer==null||answer===false||answer==='skip')return null;

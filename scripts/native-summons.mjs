@@ -1,3 +1,4 @@
+import {initSpirit} from './ebon-blade.mjs';
 import {validateAnimalSource,beginAnimalSummon,finishAnimalSummon} from './animal-companion.mjs';
 import {steedActivity,prepareSteedSummon,beginSteedSummon,finishSteedSummon} from './steed.mjs';
 import {beginPrimalSummon,finishPrimalSummon} from './beast-master.mjs';
@@ -9,7 +10,7 @@ import {conjureActivity,prepareConjureOrigin,validateConjureSource,validateConju
 import {familiarActivity,beginFamiliarSummon,finishFamiliarSummon} from './familiar.mjs';
 import {nativeSummonRule} from './summon-rules.mjs';
 import {ID,escapeHTML as esc} from './rules.mjs';
-import {capture,fingerprint,turn,clone,absent} from './state.mjs';
+import {guardSnapshot,capture,fingerprint,turn,clone,absent} from './state.mjs';
 import {recordedActivity,identifier} from './library.mjs';
 import {durationSeconds} from './effects.mjs';
 import {rangeDistance} from './conditions.mjs';
@@ -95,7 +96,7 @@ export function validateNativeSummonPositions(activity,template,positions,count,
 export async function prepareNativeSummons(activity,tx,usage,{config={},choose,roll,rpc,owner}){
  activity=conjureActivity(demonActivity(steedActivity(familiarActivity(activity)),tx.demonGroup));const rule=nativeSummonRule(activity.item);
  if(rule?.pending)throw new Error('Для этого призыва требуется отдельный обработчик: '+rule.pending);
- const before=fingerprint(capture(tx.scope)),expectedTurn=turn();
+ const before=guardSnapshot(tx),expectedTurn=turn();
  activity=await prepareDemonSummon(activity,tx,{choose,roll,rpc});await prepareSteedSummon(activity,tx,usage,{choose});const profiles=activity.availableProfiles;
  const origin=await prepareConjureOrigin(activity,tx,{config,rpc,owner});
  if(!profiles.length)throw new Error('Для этого уровня нет доступного профиля призыва.');
@@ -130,10 +131,11 @@ export async function resolveNativeSummons(activity,tx,api){
  const profile=activity.availableProfiles.find(p=>p._id===choice.profile);if(!profile)throw new Error('Выбранный профиль призыва больше недоступен.');
  const sources=await Promise.all((choice.sources??Array(choice.count).fill(choice.source)).map(uuid=>fromUuid(uuid)));if(sources.length!==choice.count)throw Error('Состав группы изменился.');for(const source of sources)await validateNativeSummonSource(activity,profile,source);
  const templates=await Promise.all(sources.map(source=>ensureSummonTemplate(source,activity.actor))),template=templates[0];validateNativeSummonPositions(activity,template,choice.positions,choice.count,choice.options.creatureSize,choice.rule?.control==='elemental'?{...choice.rule,range:rangeDistance(activity)+convertRange(10)}:choice.rule,templates);validateConjurePlacement(activity,choice.positions,choice.origin,template,choice.options.creatureSize);
- const seconds=durationSeconds(activity.duration),concentration=tx.concentration&&fromUuidSync(tx.concentration,{strict:false});let effect;const tokens=[];
+ const seconds=tx.ebonSpirit?60:durationSeconds(activity.duration),concentration=!tx.ebonSpirit&&tx.concentration&&fromUuidSync(tx.concentration,{strict:false});let effect;const tokens=[];
  await beginSteedSummon(activity);await beginAnimalSummon(activity);await beginPrimalSummon(activity);await beginSteelSummon(activity);await beginFamiliarSummon(activity,tx,api);await beginSpellObject(activity);
  for(const [index,position]of choice.positions.entries()){
   const source=sources[index],summon=await createManagedSummon(activity,tx,{source,position,seconds:seconds||null,controller:choice.rule?.control==='lesser-demon'?null:activity.actor,...(choice.rule?.control==='lesser-demon'?{disposition:-1}:{}),harmless:!!choice.rule?.harmless,casterEffect:effect,concentration,nativeProfile:profile,nativeOptions:choice.options,endOnZeroHP:!!choice.rule?.endOnZeroHP,control:demonControl(activity,tx,concentration)??(choice.rule?.control?{kind:choice.rule.control,concentration:concentration?.uuid,released:false,survivalSeconds:3600}:null)});effect=summon.effect;tokens.push(summon.token);
+  if(tx.ebonSpirit||activity.item.flags[ID]?.ebon==='summon')await initSpirit(activity,summon.token,tx.ebonSpirit);
   tx.results.push({name:summon.token.name,token:summon.token.uuid,outcome:'Призвано',summoned:true});
  }
  await assignSummonInitiative(tokens,activity.actor,choice.initiative,tx);

@@ -45,6 +45,88 @@ export function snapshotActorData(snapshot,uuid){
 // Compare the persisted JSON representation: native documents may contain
 // undefined default fields that disappear when the journal is serialized.
 export const fingerprint=data=>JSON.stringify(clean(JSON.parse(JSON.stringify(data))));
+
+// A wait can end after another user moved a token, changed HP or advanced
+// combat. Undo only the differences between the start and the last state
+// known to belong to this action. Never infer a payment from live counters.
+const beforeWait = new WeakMap();
+export function guardSnapshot(tx, snapshot = capture(tx.scope ?? [tx.actor])) {
+  beforeWait.set(tx, snapshot);
+  return fingerprint(snapshot);
+}
+
+function sameValue(a,b) {
+  return a === b || (a && b && typeof a === "object" && typeof b === "object" && fingerprint(a) === fingerprint(b));
+}
+const record = v => v != null && typeof v === "object" && !Array.isArray(v);
+
+// Three-way comparison by document ID, not array position. An overlapping
+// edit is ambiguous (for example a rest during a save). Never overwrite it.
+function reverseChanges(original, paid, live, key) {
+  if (key === "_stats" || key === "last" || sameValue(original,paid) || sameValue(original,live)) return live;
+  if (sameValue(paid,live)) return original;
+  if (Array.isArray(original) && Array.isArray(paid) && Array.isArray(live)) {
+    const id = v => v?._id ?? v?.uuid ?? v?.id;
+    if ([original,paid,live].every(list => list.every(v => id(v)) && new Set(list.map(id)).size === list.length)) {
+      const [a,b,c] = [original,paid,live].map(list => new Map(list.map(v => [id(v),v])));
+      return [...new Set([...a.keys(), ...b.keys(), ...c.keys()])]
+        .map(k => reverseChanges(a.get(k),b.get(k),c.get(k))).filter(v => v !== undefined);
+    }
+  }
+  if (record(paid) && record(live) && (record(original) || original === undefined)) {
+    const result = {};
+    for (const k of new Set([...Object.keys(original ?? {}),...Object.keys(paid),...Object.keys(live)])) {
+      const value = reverseChanges(original?.[k], paid[k], live[k], k);
+      if (value !== undefined) result[k] = value;
+    }
+    return result;
+  }
+  throw Error("Данные, затронутые действием, изменились повторно.");
+}
+
+export function planInterruption(original, expected, current, changedTurn) {
+  const planned = [];
+  for (const start of original) {
+    const paid = expected.find(row => row.uuid === start.uuid);
+    if (!paid || sameValue(start,paid)) continue;
+    const live = current.find(row => row.uuid === start.uuid);
+    if (!live) throw Error("Участник больше не доступен.");
+    const before = clone(start), end = clone(paid);
+    // Movement and turn resets are owned by the current combat. Keep the
+    // movement counter even if paying this action created the first budget.
+    const oldBudget = before.data.flags?.[ID]?.budget, paidBudget = end.data.flags?.[ID]?.budget;
+    const now = live.data.flags?.[ID]?.budget;
+    if (paidBudget && (changedTurn || now?.combat !== paidBudget.combat)) {
+      (before.data.flags[ID] ??= {}).budget = paidBudget;
+    } else if (paidBudget && now && !oldBudget && !sameValue(paidBudget,now)) {
+      (before.data.flags[ID] ??= {}).budget = {...emptyBudget(),combat:now.combat};
+    }
+    const wanted = reverseChanges(before,end,live);
+    if (!sameValue(wanted,live)) planned.push(wanted);
+  }
+  return planned;
+}
+
+export async function rollbackInterruption(tx, original = tx.before) {
+  const expected = beforeWait.get(tx);
+  beforeWait.delete(tx);
+  if (!expected || !original || tx.rogueDoors?.length) return false;
+  const scope = tx.scope ?? [tx.actor];
+  for (const uuid of scope) {
+    const actor = fromUuidSync(uuid,{strict:false});
+    if (actor) await settleNativeStatuses(actor);
+  }
+  const clock = turn(), current = capture(scope);
+  const planned = planInterruption(original,expected,current,clock !== tx.turn);
+  if (planned.length) {
+    if (turn() !== clock || fingerprint(capture(scope)) !== fingerprint(current)) return false;
+    await restore(planned);
+    const actual = capture(planned.map(row => row.uuid));
+    if (!planned.every(row => sameValue(row,actual.find(a => a.uuid === row.uuid)))) return false;
+  }
+  return true;
+}
+
 export async function deleteEffects(actor,ids,options={}){
  const remaining=ids.filter(id=>actor.effects.has(id));if(!remaining.length)return [];
  try{return await actor.deleteEmbeddedDocuments('ActiveEffect',remaining,options);}
@@ -139,14 +221,48 @@ export async function restore(snapshot){
  await syncManagedSummons({restore:true,restoreOwners:new Set(snapshot.map(s=>s.uuid))});
  await restoreCombatants(snapshot);
 }
-export function combatFor(actor){return game.combats.find(c=>c.started&&c.scene?.id===canvas.scene?.id&&c.combatants.some(t=>t.actor?.uuid===actor.uuid));}
+export function combatantOnScene(member,scene){
+ if(!scene||member.parent.scene&&member.parent.scene.id!==scene.id)return false;
+ if(member.sceneId)return member.sceneId===scene.id;
+ return !member.tokenId||member.token?.parent.id===scene.id;
+}
+export function combatFor(actor,token){
+ if(!actor)return;
+ const scene=token?.parent??canvas.scene;
+ const matches=c=>c?.started&&c.combatants.some(member=>combatantOnScene(member,scene)
+  &&member.actor?.uuid===actor.uuid&&(!token||!member.tokenId||member.tokenId===token.id));
+ return matches(game.combat)?game.combat:game.combats.find(matches);
+}
 export function companionOwner(actor){const source=actor?.flags.dnd5e?.summon?.origin&&fromUuidSync(actor.flags.dnd5e.summon.origin,{strict:false});return source?.system.identifier==='primal-companion'||beastMasterKind(source)==='primal'?source.actor:null;}
 export const onTurn=(actor,c=combatFor(actor))=>!c||c.combatant?.actor?.uuid===(mountedTurnOwner(actor)?.uuid??companionOwner(actor)?.uuid??actor.uuid);
-export const incapacitated=a=>!a||['incapacitated','stunned','unconscious','paralyzed','petrified','dead'].some(s=>a.statuses.has(s))||(a.system.attributes.hp.max>0&&a.system.attributes.hp.value<=0);
-const emptyBudget=()=>({action:0,baseMagic:false,extraActions:[],bonus:0,reaction:0,attacks:0,usedAttackAction:false,attackAttempts:0,unarmed:0,haste:0,movement:0,dash:0});
+const helpless=a=>!a||a.statuses.has('unconscious')||a.statuses.has('dead')||(a.system.attributes.hp.max>0&&a.system.attributes.hp.value<=0);
+const limited=a=>['incapacitated','stunned','paralyzed','petrified'].some(s=>a.statuses.has(s));
+export function willActive(actor){
+ const stamp=actor?.getFlag(ID,'willTurn');if(!stamp||helpless(actor))return false;
+ const c=combatFor(actor);
+ return !!c&&c.combatant?.actor?.uuid===actor.uuid&&stamp===c.id+':'+c.round+':'+c.turn;
+}
+export function canWill(actor){
+ if(helpless(actor)||!limited(actor)||willActive(actor)||Number(actor.system.attributes.exhaustion)>=6)return false;
+ const c=combatFor(actor);
+ return !!c&&c.combatant?.actor?.uuid===actor.uuid&&actor.items.some(i=>i.flags[ID]?.talent==='will');
+}
+export const incapacitated=a=>helpless(a)||limited(a)&&!willActive(a);
+export function carryTurnReset(snapshot,actor){
+ const data=snapshotActorData(snapshot,actor.uuid);if(!data)return false;
+ data.flags??={};data.flags[ID]??={};
+ for(const key of ['budget','classTurn']){
+  const value=actor.getFlag(ID,key);
+  if(value===undefined)delete data.flags[ID][key];else data.flags[ID][key]=clone(value);
+ }
+ return true;
+}
+export const allowMultipleSpells=()=>game.settings.get(ID,'allowMultipleSpells');
+export const emptyBudget=()=>({action:0,baseMagic:false,extraActions:[],bonus:0,reaction:0,attacks:0,usedAttackAction:false,attackAttempts:0,unarmed:0,haste:0,movement:0,dash:0});
 // A grant available before the ordinary action may cover that non-Magic action,
 // leaving the ordinary action for Magic. A later grant cannot rewrite history.
-const eligibleGrant=(grant,budget,magic)=>!magic||grant.magic!==false||grant.withBase&&!budget.baseMagic;
+const eligibleGrant=(grant,budget,magic)=>!magic||grant.magic!==false||grant.withBase&&!budget.baseMagic
+ ||allowMultipleSpells()&&!!grant.source&&mechanicIdentifier(fromUuidSync(grant.source,{strict:false}))==='action-surge';
 export function economy(actor){const e=actor.getFlag(ID,'budget');return e&&e.combat===combatFor(actor)?.id?{...emptyBudget(),...clone(e)}:emptyBudget();}
 export const slowRule=actor=>actor.effects.find(e=>e.active&&e.getFlag(ID,'recipe')?.slow)?.getFlag(ID,'recipe').slow;
 export function extraAttacks(actor){if(slowRule(actor))return 1;const animal=animalAttacks(actor);if(animal)return animal;if(actor.getFlag(ID,'form'))return 1;const owner=companionOwner(actor);if(owner?.items.some(i=>mechanicIdentifier(i)==='bestial-fury'||beastMasterKind(i)==='fury'&&(owner.classes?.ranger?.system.levels??0)>=11))return 2;const fighter=actor.classes?.fighter?.system.levels??0;return Math.max(Number(actor.getFlag(ID,'attacksPerAction'))||1,fighter>=20?4:fighter>=11?3:actor.items.some(i=>mechanicIdentifier(i)==='extra-attack')?2:1);}
@@ -155,7 +271,7 @@ export function dazed(actor){
  const c=combatFor(actor);if(!c||!onTurn(actor,c))return false;
  return actor.effects.some(e=>e.active&&e.getFlag(ID,'recipe')?.dazed&&e.getFlag(ID,'sourceTurn')!==c.round+':'+c.turn);
 }
-const movedThisTurn=actor=>economy(actor).movement>0||(canvas.scene?.tokens??[]).some(t=>t.actor?.uuid===actor.uuid&&(t.movementHistory??[]).some(p=>Number(p.cost)>0&&!['displace','fall','catForce'].includes(p.action)));
+const movedThisTurn=actor=>economy(actor).movement>0||(canvas.scene?.tokens??[]).some(t=>t.actor?.uuid===actor.uuid&&(t.movementHistory??[]).some(p=>Number(p.cost)>0&&!['displace','fall','catForce','nativeFlowForced'].includes(p.action)));
 export const dazedMovementAllowed=actor=>!dazed(actor)||!economy(actor).action&&!economy(actor).bonus;
 export function tracksCost(actor,cost){
  if(!['all','action','bonus','reaction','movement'].includes(cost))return true;
@@ -168,6 +284,7 @@ export function canSpend(actor,cost,{attack=false,unarmed=false,magic=false,hast
  if(dazed(actor)&&['action','bonus'].includes(cost)){const e=economy(actor);if(movedThisTurn(actor)||cost==='bonus'&&(e.action||e.bonus)||cost==='action'&&(e.bonus||e.action&&!(attack&&e.attacks>0&&e.attacks<attackLimit(actor,weapon,e))))return false;}
  if(['action','bonus'].includes(cost)&&actor.effects.some(e=>e.active&&e.getFlag(ID,'recipe')?.confusionTurn))return false;
  if(cost==='reaction'&&actor.effects.some(e=>e.active&&e.getFlag(ID,'recipe')?.noReactions))return false;
+ if(activity?.flags?.[ID]?.talentAction==='will')return canWill(actor);
  if(incapacitated(actor))return false;const c=combatFor(actor);if(!c)return true;const e=economy(actor);
  if(cost==='reaction')return !tracksCost(actor,cost)||!e.reaction;
  if(['action','bonus'].includes(cost)&&!onTurn(actor,c))return false;
@@ -229,12 +346,12 @@ import {voluntaryDistance} from './rogue.mjs';
 /** The native initiative and mounted turn projection belong to the same Actor
  * snapshot. Do not capture the active turn or create/delete Combatants here. */
 function captureCombatants(actor){
- return game.combats.contents.flatMap(c=>c.scene?.id===canvas.scene?.id?c.combatants.filter(t=>t.actor?.uuid===actor.uuid).map(t=>({combat:c.id,id:t.id,initiative:t.initiative,mountedOwner:t.getFlag(ID,'mountedOwner')??null,companionOwner:t.getFlag(ID,'companionOwner')??null})):[]).sort((a,b)=>(a.combat+a.id).localeCompare(b.combat+b.id));
+ return game.combats.contents.flatMap(c=>c.combatants.filter(t=>combatantOnScene(t,canvas.scene)&&t.actor?.uuid===actor.uuid).map(t=>({combat:c.id,id:t.id,initiative:t.initiative,mountedOwner:t.getFlag(ID,'mountedOwner')??null,companionOwner:t.getFlag(ID,'companionOwner')??null}))).sort((a,b)=>(a.combat+a.id).localeCompare(b.combat+b.id));
 }
 async function restoreCombatants(snapshot){
  const changes=new Map();
  for(const entry of snapshot)for(const saved of entry.combatants??[]){
-  const combat=game.combats.get(saved.combat),current=combat?.combatants.get(saved.id);if(!current||current.actor?.uuid!==entry.uuid||combat.scene?.id!==canvas.scene?.id)continue;
+  const combat=game.combats.get(saved.combat),current=combat?.combatants.get(saved.id);if(!current||current.actor?.uuid!==entry.uuid||!combatantOnScene(current,canvas.scene))continue;
   const update={_id:current.id};if(current.initiative!==saved.initiative)update.initiative=saved.initiative;
   for(const key of ['mountedOwner','companionOwner'])if((current.getFlag(ID,key)??null)!==saved[key]){if(saved[key]===null)update[`flags.${ID}.-=${key}`]=null;else update[`flags.${ID}.${key}`]=saved[key];}
   if(Object.keys(update).length>1){if(!changes.has(combat))changes.set(combat,[]);changes.get(combat).push(update);}

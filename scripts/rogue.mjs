@@ -35,7 +35,7 @@ export function registerRoguePassives(){
   if(owner&&activeMageHand(owner)?.token?.uuid===token.uuid&&!options.nativeFlowHandControl){ui.notifications.warn('Управляйте магической рукой через способность владельца.');return false;}
   const cap=token.actor?.getFlag(ID,'supremeSneak');if(cap?.turn!==rogueTurn(token.actor))return;
   const points=[...(move.passed?.waypoints??[]),...(move.pending?.waypoints??[])];let distance=voluntaryDistance(token.actor),from=token._source;
-  for(const p of points){if(!['displace','fall','catForce'].includes(p.action)&&!p.teleport)distance+=canvas.grid.measurePath([from,p]).distance;from=p;}
+  for(const p of points){if(!['displace','fall','catForce','nativeFlowForced'].includes(p.action)&&!p.teleport)distance+=canvas.grid.measurePath([from,p]).distance;from=p;}
   if(distance>cap.maximum+.01){ui.notifications.warn('В этом ходу использовано преимущество Высочайшей скрытности: можно пройти не больше половины скорости.');return false;}
  });
  const dismiss=()=>{if(!isGM()||isRestoring())return;queueMicrotask(()=>syncMageHands().catch(console.error));};

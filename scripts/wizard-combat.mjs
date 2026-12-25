@@ -1,5 +1,5 @@
 import {ID} from './rules.mjs';
-import {capture,fingerprint,turn,combatFor,deleteEffects,canSpend} from './state.mjs';
+import {guardSnapshot,capture,fingerprint,turn,combatFor,deleteEffects,canSpend} from './state.mjs';
 import {rpc,owner} from './transport.mjs';
 import {visible} from './conditions.mjs';
 import {isWizardSpell} from './library.mjs';
@@ -101,7 +101,7 @@ export function validateWizardCombat(a){
 export async function prepareWardRecharge(tx,a,usage,{choose}){
  const self=!!a.flags?.[ID]?.wizardSelfRecharge;if(!self&&!a.flags?.[ID]?.wizardWardRecharge)return null;validateWizardCombat(a);
  const choices=Object.entries(a.actor.system.spells).filter(([id,s])=>(/^spell[1-9]$/.test(id)||id==='pact')&&s.value>0&&Number(s.level??id.slice(5))>=(self?2:1)).map(([id,s])=>({id,name:`Ячейка ${s.level??id.slice(5)}-го уровня`,detail:self?'Восстановить одно использование':`Восстановить ${2*Number(s.level??id.slice(5))} хитов щита`}));
- const before=fingerprint(capture(tx.scope)),clock=turn(),id=await choose(tx,self?'illusorySelf:recharge':'ward:recharge',a.actor,self?'Восстановить иллюзорного двойника':'Восстановить волшебный щит',choices);
+ const before=guardSnapshot(tx),clock=turn(),id=await choose(tx,self?'illusorySelf:recharge':'ward:recharge',a.actor,self?'Восстановить иллюзорного двойника':'Восстановить волшебный щит',choices);
  if(clock!==turn()||before!==fingerprint(capture(tx.scope))){const error=Error('Участники или ход изменились во время выбора ячейки.');error.nativeFlowConflict=true;throw error;}
  if(!choices.some(o=>o.id===id))throw Error('Восстановление отменено. Ячейка не потрачена.');
  tx.wardRecharge=2*Number(a.actor.system.spells[id].level??id.slice(5));
@@ -123,7 +123,7 @@ export async function recoverDivinationSlot(tx,a,key,receipt,{choose}){
  if(!f||a.item.type!=='spell'||a.item.system.school!=='div'||!receipt?.length)return;
  const level=Number(a.item.system.level)+Number(a.item.getFlag('dnd5e','scaling')??0);if(level<2)return;
  const choices=Object.entries(a.actor.system.spells).filter(([id,s])=>(/^spell[1-9]$/.test(id)||id==='pact')&&Number(s.level??id.slice(5))<level&&Number(s.level??id.slice(5))<=5&&s.max>0&&s.value<s.max).map(([id,s])=>({id,name:`Ячейка ${s.level??id.slice(5)}-го уровня`,detail:`${s.value} / ${s.max}`}));if(!choices.length)return;
- const before=fingerprint(capture(tx.scope)),clock=turn(),id=await choose(tx,'expertDivination:'+key,a.actor,f.name,choices);
+ const before=guardSnapshot(tx),clock=turn(),id=await choose(tx,'expertDivination:'+key,a.actor,f.name,choices);
  if(clock!==turn()||before!==fingerprint(capture(tx.scope))){const error=Error('Участники или ход изменились во время восстановления ячейки.');error.nativeFlowConflict=true;throw error;}
  if(id==null)return;if(!choices.some(o=>o.id===id))throw Error('Выберите потраченную ячейку ниже уровня сотворённого заклинания, не выше 5-го.');
  const slot=a.actor.system.spells[id];await a.actor.update({['system.spells.'+id+'.value']:Math.min(slot.max,slot.value+1)});tx.results.push({name:a.actor.name,outcome:f.name+' · восстановлена ячейка '+Number(slot.level??id.slice(5))+'-го уровня'});
@@ -137,7 +137,7 @@ export async function prepareOverchannel(tx,a,key,receipt,{choose}){
  const edition=wizardCombatKind(f).edition;if(edition==='2024'&&!receipt?.length)return;
  if(!a.item.system.activities.some(x=>x.getDamageConfig?.().rolls?.some(r=>!['healing','temphp'].includes(r.options?.type))))return;
  tx.overchannel??={};if(tx.overchannel[key])return;
- const count=Number(a.actor.getFlag(ID,'overchannelUses'))||0,before=fingerprint(capture(tx.scope)),clock=turn();
+ const count=Number(a.actor.getFlag(ID,'overchannelUses'))||0,before=guardSnapshot(tx),clock=turn();
  const id=await choose(tx,'overchannel:'+key,a.actor,f.name,[{id:f.uuid,name:f.name,img:f.img,detail:count?`Максимальный урон · себе ${(count+1)*level}d12 некротического урона`:'Максимальный урон · первое применение после долгого отдыха'}]);
  if(clock!==turn()||before!==fingerprint(capture(tx.scope))){const error=Error('Участники или ход изменились во время выбора перегрузки.');error.nativeFlowConflict=true;throw error;}
  if(id==null)return;if(id!==f.uuid)throw Error('Недопустимый выбор перегрузки.');
@@ -183,7 +183,7 @@ export async function prepareSculpt(tx,a,targets,{choose,visibleTargets}){
  for(let n=0;n<maximum;n++){
   const choices=candidates.filter(t=>!selected.includes(t.uuid)).map(t=>({id:t.uuid,name:t.name,img:t.texture.src}));if(!choices.length)break;
   if(selected.length)choices.push({id:'done',name:'Оставить выбранных'});
-  const before=fingerprint(capture(tx.scope)),clock=turn(),id=await choose(tx,`sculpt:${a.item.uuid}:${n}`,a.actor,`${f.name} · до ${maximum} существ`,choices);
+  const before=guardSnapshot(tx),clock=turn(),id=await choose(tx,`sculpt:${a.item.uuid}:${n}`,a.actor,`${f.name} · до ${maximum} существ`,choices);
   if(clock!==turn()||before!==fingerprint(capture(tx.scope))){const error=Error('Участники или ход изменились во время выбора защищённых существ.');error.nativeFlowConflict=true;throw error;}
   if(id==null||id==='done')break;
   if(!candidates.some(t=>t.uuid===id)||selected.includes(id))throw Error('Недопустимый выбор для построения заклинаний.');selected.push(id);
@@ -200,7 +200,7 @@ export function sculptSave(tx,a,target){
 export async function prepareWizardEye(tx,a,usage,{choose}){
  if(!a.flags?.[ID]?.wizardEye)return null;validateWizardCombat(a);
  const edition=wizardCombatKind(a.item).edition,choices=[{id:'darkvision',name:edition==='2014'?'Тёмное зрение · 60 футов':'Тёмное зрение · 120 футов'},{id:'read',name:'Чтение на любых языках'},{id:'invisible',name:edition==='2014'?'Видение невидимого · 10 футов':'Видение невидимого · заклинание без ячейки'},...(edition==='2014'?[{id:'ethereal',name:'Эфирное зрение · 60 футов'}]:[])];
- const before=fingerprint(capture(tx.scope)),clock=turn(),choice=await choose(tx,'wizard:third-eye',a.actor,a.item.name,choices.map(c=>({...c,img:a.item.img})));
+ const before=guardSnapshot(tx),clock=turn(),choice=await choose(tx,'wizard:third-eye',a.actor,a.item.name,choices.map(c=>({...c,img:a.item.img})));
  if(before!==fingerprint(capture(tx.scope))||clock!==turn()){const error=Error('Персонаж изменился во время выбора Третьего глаза.');error.nativeFlowConflict=true;throw error;}
  if(choice==null)throw Error('Выбор Третьего глаза отменён.');if(!choices.some(c=>c.id===choice))throw Error('Недопустимый эффект Третьего глаза.');
  return {activity:a.item.clone({[`system.activities.${a.id}.flags.${ID}.wizardEyeChoice`]:choice},{keepId:true}).system.activities.get(a.id),usage};

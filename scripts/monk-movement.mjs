@@ -34,7 +34,7 @@ export function wallContact(token,p){
   return Math.abs(c.x-x-t*dx)<=halfX&&Math.abs(c.y-y-t*dy)<=halfY;
  });
 }
-const forced=p=>p.teleport||CONFIG.Token.movement.actions[p.action]?.teleport||['displace','fall','catForce'].includes(p.action);
+const forced=p=>p.teleport||CONFIG.Token.movement.actions[p.action]?.teleport||['displace','fall','catForce','nativeFlowForced'].includes(p.action);
 export function validSurfacePath(token,points){
  if(!surfaceRunEnabled(token.actor))return true;
  let from={...token._source};

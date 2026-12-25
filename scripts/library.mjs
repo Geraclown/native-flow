@@ -18,6 +18,7 @@ export const library={
  'volley':{native:true},'whirlwind-attack':{native:true},
  'stand-against-the-tide':{trigger:'incomingMiss',cost:'reaction',hunterRedirect:true},
  sleep:{sleep:true},
+ 'misty-step':{selfTeleport:30},
  web:{area:{kind:'web',seconds:3600}},
  entangle:{area:{kind:'entangle',seconds:60}},
  'spell-storing-item':{native:true},
@@ -81,6 +82,7 @@ export const library={
  'undying-sentinel':{trigger:'zeroHP',activity:'heal',cost:'special',preventZero:true},
  'hand-of-harm':{trigger:'hit',cost:'special',once:'turn',rider:{identifier:'unarmed-strike'}},
  'arcane-jolt':{trigger:'hit',cost:'special',once:'turn',rider:{weapon:true,magical:true}},
+ 'hellish-rebuke':{trigger:'afterDamage',cost:'reaction',attackerRange:60,seeAttacker:true,activity:'save',retaliateSave:true},
  shield:{trigger:'incomingHit',cost:'reaction',effect:{acBonus:5,expiry:'sourceStart',seconds:6},blocks:['magic-missile']},
  'mage-armor':{effect:{acFormula:'13 + @abilities.dex.mod',unarmored:true,seconds:28800}},
  bless:{effect:{bonuses:{attack:'1d4',save:'1d4'},seconds:60}},
@@ -431,12 +433,12 @@ export function coverage(item){
  if(identifier(item)==='restore-balance')issues.push('отмена преимущества и помехи для спасбросков и проверок пока применяется вручную');
  if(!p.area&&as.some(a=>a.behaviors?.length))issues.push('постоянная область требует проверки');
  if(!Object.keys(p).length&&!as.length&&item.type==='feat')issues.push('пассивная способность без машинных правил');
- if(as.some(a=>a.type==='utility'&&!a.effects?.length&&!a.flags?.cat?.genericConfig?.['chris-premades']?.attackRider?.bonus)&&!p.effect&&!p.aura&&!p.native&&!p.trigger&&!p.area&&!p.postRoll&&!p.grant)issues.push('эффект описан только текстом');
+ if(!p.dispelMagic&&as.some(a=>a.type==='utility'&&!a.effects?.length&&!a.flags?.cat?.genericConfig?.['chris-premades']?.attackRider?.bonus)&&!p.effect&&!p.aura&&!p.native&&!p.trigger&&!p.area&&!p.postRoll&&!p.grant)issues.push('эффект описан только текстом');
  if(p.choices)issues.push('вариант применения пока выбирается в листе');
  if(p.controlled&&!(managed&&nativeSummonRule(item)?.objectCommand)||as.some(a=>a.type==='summon'&&!nativeSummonManaged(a)))issues.push('призыв требует отдельной проверки управления и отката');
  if(p.itemToggle)issues.push('включение предмета требует настройки эффекта');
  if(item.effects?.some(e=>e.getFlag(ID,'foreignAura'))&&!p.aura&&!p.area)issues.push('данные внешней ауры сохранены, но её особые правила требуют проверки');
- if(!p.transform&&as.some(a=>['transform','check'].includes(a.type)||a.type==='summon'&&!nativeSummonManaged(a)))issues.push('это действие открывает штатное окно dnd5e без автоматического отката');
+ if(!p.transform&&as.some(a=>a.type==='transform'||a.type==='check'&&!p.counterspell||a.type==='summon'&&!nativeSummonManaged(a)))issues.push('это действие открывает штатное окно dnd5e без автоматического отката');
  if(p.commonActions?.actions.includes('hide'))issues.push('скрытность требует решения мастера; рывок и отход используют бонусное действие');
  return {identifier:identifier(item),edition:edition(item),mechanism:p.area?'постоянная область':p.sequence?'последовательность':p.trigger?'событийная механика':p.projectiles?'снаряды':p.aura?'аура':'родная активность',status:issues.length?'review':'structured',issues};
 }
@@ -541,8 +543,9 @@ export function adaptActivity(a,scaling=0){
  }
  if(identifier(a.item)==='unarmed-strike'&&a.type==='attack'&&actor.effects.some(e=>e.active&&e.getFlag(ID,'recipe')?.unarmedFire)){
   patch['system.activities.'+a.id+'.range']={...(a.range.toObject?.()??a.range),override:true,units:'ft',value:String((Number(a.item.system.range?.reach)||5)+10)};
-  if(a.item.type==='weapon')patch['system.damage.base.types']=['fire'];
-  else patch['system.activities.'+a.id+'.damage.parts']=a.damage.parts.map(p=>({...p.toObject(),types:['fire']}));
+  const element=actor.effects.find(e=>e.active&&e.getFlag(ID,'recipe')?.unarmedFire)?.getFlag(ID,'recipe')?.fangElement??'fire';
+  if(a.item.type==='weapon')patch['system.damage.base.types']=[element];
+  else patch['system.activities.'+a.id+'.damage.parts']=a.damage.parts.map(p=>({...p.toObject(),types:[element]}));
  }
  wizardIllusionPatch(a,patch);
  patchMonkAttack(a,patch,identifier(a.item));
@@ -552,7 +555,7 @@ export function adaptActivity(a,scaling=0){
 
 /** Exact 2014 source metadata; eligibility is independent of total multiclass level. */
 export const elementalDiscipline=item=>laaruElementalDisciplines[laaruIdentity(item)?.id]??null;
-export const spellLike=a=>a?.item?.type==='spell'||!!elementalDiscipline(a?.item)?.spell;
+export const spellLike=a=>a?.item?.type==='spell'||!!a?.flags?.[ID]?.monkSpell||!!elementalDiscipline(a?.item)?.spell;
 export const castsSpell=a=>spellLike(a)&&!a?.item?.getFlag(ID,'storedSpell');
 export const magicAction=a=>a?.item?.getFlag(ID,'storedSpell')?!!a.item.getFlag(ID,'storedSpell').baseMagical:spellLike(a)||!!activityProfile(a).magicAction||edition(a.item)==='2024'&&identifier(a.item)==='channel-divinity'||a.item.type!=='weapon'&&['wand','rod','scroll'].includes(a.item.system.type?.value)||a.type!=='attack'&&a.item.system.properties?.has('mgc')&&a.item.system.type?.value==='staff';
 export function validateElementalUsage(a,usage={}){

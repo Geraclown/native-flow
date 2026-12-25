@@ -1,6 +1,6 @@
 import {ID} from './rules.mjs';
 import {identifier,edition,castsSpell} from './library.mjs';
-import {clone,canSpend,spend,incapacitated,combatFor,turn,capture,fingerprint} from './state.mjs';
+import {guardSnapshot,clone,canSpend,spend,incapacitated,combatFor,turn,capture,fingerprint} from './state.mjs';
 import {setManagedSummonPocket,recordManagedSummon,syncManagedSummons,managedSummonOwnerUuid} from './summons.mjs';
 import {validateNativeSummonPositions} from './native-summons.mjs';
 import {distanceAt,convertRange} from './opportunity.mjs';
@@ -78,13 +78,13 @@ export async function useFamiliarControl(tx,a,{choose,rpc,owner,recordAction,sta
  const cost=choice==='invest-command'||choice==='senses'&&modern?'bonus':'action',attack=choice==='chain-attack';if(!canSpend(a.actor,cost,{attack,magic:modern&&!attack}))throw Error('Для этой команды не осталось подходящего действия.');
  if(attack)validateSlowAttack({actor:a.actor,type:'attack'});
  if(choice==='senses'&&sameFamiliarPlane(canvas.scene,f.scene)===null){
-  const key='familiar-plane',before=fingerprint(capture(tx.scope)),clock=turn(),answer=tx.choices[key]??await rpc(gm(),'choose',{actor:a.actor.uuid,title:'Голос мастера цепи · планы существования',choices:[{id:'same',name:'Заклинатель и фамильяр на одном плане'},{id:'different',name:'Они на разных планах'}]});
+  const key='familiar-plane',before=guardSnapshot(tx),clock=turn(),answer=tx.choices[key]??await rpc(gm(),'choose',{actor:a.actor.uuid,title:'Голос мастера цепи · планы существования',choices:[{id:'same',name:'Заклинатель и фамильяр на одном плане'},{id:'different',name:'Они на разных планах'}]});
   if(clock!==turn()||before!==fingerprint(capture(tx.scope))){const error=Error('Участники изменились во время проверки связи фамильяра.');error.nativeFlowConflict=true;throw error;}tx.choices[key]=answer;
   if(answer!=='same')throw Error('Голос мастера цепи действует только на одном плане существования.');
  }
  let destination;
  if(choice==='return'){
-  const caster=sourceToken(a.actor),before=fingerprint(capture(tx.scope)),clock=turn();destination=tx.position??await rpc(owner(a.actor),'maneuver-destination',{token:caster.uuid,maximum:convertRange(30)});
+  const caster=sourceToken(a.actor),before=guardSnapshot(tx),clock=turn();destination=tx.position??await rpc(owner(a.actor),'maneuver-destination',{token:caster.uuid,maximum:convertRange(30)});
   if(!destination)throw Error('Возвращение фамильяра отменено.');if(clock!==turn()||before!==fingerprint(capture(tx.scope))){const error=Error('Участник или ход изменился во время выбора места фамильяра.');error.nativeFlowConflict=true;throw error;}
   const source=fromUuidSync(f.effect.getFlag(ID,'source'),{strict:false}),original=source?.system.activities.find(x=>x.type==='summon');if(!original)throw Error('Исходное заклинание фамильяра недоступно.');
   const activity=original.item.clone({[`system.activities.${original.id}.range`]:{override:true,units:'ft',value:30}},{keepId:true}).system.activities.get(original.id),template=game.actors.get(f.record.template);

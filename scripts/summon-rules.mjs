@@ -40,6 +40,7 @@ const modern={
 };
 export const NATIVE_SUMMON_RULES={legacy,modern};
 export function nativeSummonRule(item){
+ if(item?.flags?.['native-flow']?.ebon==='summon')return {unoccupied:true,seePlacement:true,initiative:'caster',endOnZeroHP:true};
  if(item.system.source?.rules==='2014'&&[item._stats?.compendiumSource,item.flags?.['native-flow']?.laaruSource,item.flags?.dnd5e?.sourceId].some(r=>/^Compendium\.laaru-dnd5-hw\.classfeatures\.(?:Item\.)?wcSlc8osgFXbiHWt$/.test(r??'')))return {initiative:'none',unoccupied:true,endOnZeroHP:false};
  if(item.system.source?.rules==='2014'&&[item._stats?.compendiumSource,item.flags?.['native-flow']?.laaruSource,item.flags?.dnd5e?.sourceId].some(r=>/^Compendium\.laaru-dnd5-hw\.classfeatures\.(?:Item\.)?ci3UvWoN712LgmCW$/.test(r??'')))return {initiative:'none',unoccupied:true,endOnZeroHP:false};
  if(item.system.source?.rules==='2014'&&[item._stats?.compendiumSource,item.flags?.['native-flow']?.laaruSource,item.flags?.dnd5e?.sourceId].some(r=>/^Compendium\.laaru-dnd5-hw\.classfeatures\.(?:Item\.)?YROrMkiyeOcmew8D$/.test(r??'')))return {initiative:'none',unoccupied:true,endOnZeroHP:false};

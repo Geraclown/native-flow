@@ -1,13 +1,15 @@
 import { ID, escapeHTML } from "./rules.mjs";
 
 import {projectileCount} from './facade.mjs';
-import {validateAreaRange} from './conditions.mjs';
-import {identifier} from './library.mjs';
+import {validateAreaRange,areaContains,targetPolicy,invalidTarget} from './conditions.mjs';
+import {identifier,elementalDiscipline} from './library.mjs';
 import {areaRule,areaPlacementActivity} from './areas.mjs';
+import {convertRange} from './opportunity.mjs';
+import {validateTeleportPoint} from './movement.mjs';
 let active = false;
 export const isPicking = () => active;
 /** One voluntary straight movement, chosen by the creature's controller. */
-export async function pickManeuverDestination({token:uuid,maximum,vertical=false,pointOnly=false,label}){
+export async function pickManeuverDestination({token:uuid,maximum,vertical=false,pointOnly=false,label,validate}){
  const token=fromUuidSync(uuid);if(!token?.actor?.isOwner)return null;
  const view=canvas.app.canvas??canvas.app.view;
  return new Promise(resolve=>{
@@ -19,10 +21,86 @@ export async function pickManeuverDestination({token:uuid,maximum,vertical=false
   const intercept=e=>{
    if(e.target!==view)return;e.preventDefault();e.stopImmediatePropagation();if(e.type==='contextmenu')return finish(null);if(e.type!=='pointerup'||e.button!==0)return;
    const screen=new PIXI.Point();canvas.app.renderer.events.mapPositionToPoint(screen,e.clientX,e.clientY);const p=canvas.stage.worldTransform.applyInverse(screen);
-   const point=pointOnly?{x:p.x,y:p.y}:token.object.getSnappedPosition({x:p.x-token.object.w/2,y:p.y-token.object.h/2});finish({...point,elevation:vertical?Number(elevationInput.value):token.elevation});
+   const point=pointOnly?{x:p.x,y:p.y}:token.object.getSnappedPosition({x:p.x-token.object.w/2,y:p.y-token.object.h/2});
+   const destination={...point,elevation:vertical?Number(elevationInput.value):token.elevation};
+   try{validate?.(destination);}catch(error){ui.notifications.warn(error.message);return;}
+   finish(destination);
   };
   const sceneHook=Hooks.on('canvasTearDown',()=>finish(null));for(const n of names)window.addEventListener(n,intercept,true);window.addEventListener('keydown',key,true);
  });
+}
+
+// dnd5e re-renders the form on change, but a range-picker also sends input
+// while dragging. Preview the selected step without submitting the form.
+const scalingListeners = new WeakMap();
+export function renderDisciplineScaling(app, element) {
+  const picker = element.querySelector('.scaling-fields [name="scalingValue"]');
+  if (!picker) return;
+  const activity = app.activity;
+  if (!elementalDiscipline(activity.item) && !activity.item.getFlag(ID, "elementalDiscipline")) return;
+  const row = picker.closest(".scaling-fields");
+  row.closest("fieldset").querySelector("legend").textContent = "Усиление";
+  row.querySelector("label").textContent = "Ступень";
+  const index = activity.consumption.targets.findIndex(t => t.type === "itemUses");
+  const target = activity.consumption.targets[index];
+  const pool = target && activity.actor?.items.get(target.target);
+  if (!pool?.system.uses || !target.resolveCost) return;
+  const checkbox = element.querySelector('[name="consume.resources.' + index + '"]');
+  const group = checkbox?.closest(".form-group");
+  const hint = group?.querySelector(".hint");
+  const adept = activity.actor.items.some(i => i.getFlag(ID, "talent") === "adept");
+  const preview = document.createElement("div");
+  preview.className = "nf-ki-preview";
+  preview.setAttribute("role", "status");
+  preview.setAttribute("aria-atomic", "true");
+  preview.innerHTML = '<span>Урон <b></b></span><span>Расход <b></b></span><span><span>Останется</span> <b></b></span>';
+  const [damage, cost, balance] = preview.querySelectorAll("b");
+  const cache = new Map();
+  function update(event) {
+    const input = event?.target;
+    const raw = input?.type === "number" || input?.type === "range" ? input.valueAsNumber : Number(picker.value);
+    if (!Number.isFinite(raw)) return;
+    // The displayed first step is the base use. Scaling in dnd5e starts at 0.
+    const scaling = Math.clamp(Math.round(raw), 1, Number(picker.getAttribute("max")) || Infinity) - 1;
+    if (!cache.has(scaling)) {
+      // Both supported systems prepare the same scaling flag. 5.3 has no scaledClone helper.
+      const scaled = activity.item.clone({"flags.dnd5e.scaling":scaling}, {keepId:true}).system.activities.get(activity.id);
+      const roll = target.resolveCost({config:{...app.config, scaling}, evaluate:false});
+      if (!roll.isDeterministic) return;
+      const formula = (scaled.labels.damage ?? []).map(part => part.formula).filter(Boolean).join(" + ");
+      cache.set(scaling, {formula, amount:roll.evaluateSync().total});
+    }
+    const {formula, amount} = cache.get(scaling);
+    const resources = app.config.consume?.resources;
+    const pay = checkbox?.checked ?? (app.config.consume !== false && (Array.isArray(resources) ? resources.includes(index) : resources !== false));
+    const spent = pay ? amount : 0;
+    const left = pool.system.uses.value - spent;
+    damage.parentElement.hidden = !formula;
+    damage.textContent = formula;
+    cost.textContent = spent + " Ци";
+    balance.previousElementSibling.textContent = left < 0 ? "Не хватает" : "Останется";
+    balance.textContent = Math.abs(left) + " Ци";
+    preview.classList.toggle("nf-ki-short", left < 0);
+    if (hint) {
+      const extra = adept && formula && left >= 0
+        ? left > 0 ? " Смена стихии стоит ещё 1 Ци." : " На смену стихии Ци не останется."
+        : "";
+      hint.textContent = "Доступно " + pool.system.uses.value + " Ци." + extra;
+    }
+  }
+  scalingListeners.get(app)?.abort();
+  const listeners = new AbortController();
+  scalingListeners.set(app, listeners);
+  row.parentElement.querySelector(".nf-ki-preview")?.remove();
+  update();
+  if (!cache.size) return;
+  row.after(preview);
+  const label = group?.querySelector("label");
+  if (label?.firstChild?.nodeType === Node.TEXT_NODE) label.firstChild.textContent = "Расходовать Ци ";
+  for (const control of [picker, checkbox]) {
+    control?.addEventListener("input", update, {signal:listeners.signal});
+    control?.addEventListener("change", update, {signal:listeners.signal});
+  }
 }
 
 /** Use dnd5e's cancellable consumption hook to obtain configured/scaled data without spending anything. */
@@ -52,10 +130,11 @@ function prompt(text, { confirm, cancel } = {}) {
   return el;
 }
 
-async function pickTokens(activity) {
+async function pickTokens(activity,candidates=null) {
+  const policy=targetPolicy(activity), allowed=candidates&&new Set(candidates.map(t=>t.id));
   const shots=projectileCount(activity),allocation=[];
-  const count = shots>1?shots:Number(activity.target.affects.count);
-  const many = shots>1 || (activity.type !== "attack" && count !== 1);
+  const count = shots>1?shots:policy.limit||Number(activity.target.affects.count);
+  const many = !!allowed || shots>1 || (activity.type !== "attack" && count !== 1);
   const limit = count > 0 ? Math.min(count, 40) : 40;
   const selected = new Set();
   const previous = [...game.user.targets].map(t => t.id);
@@ -74,28 +153,71 @@ async function pickTokens(activity) {
       Hooks.off("canvasTearDown", sceneHook);
       view.classList.remove("nf-aiming");
       el.remove();
-      if (!result) canvas.tokens.setTargets(previous.filter(id=>canvas.tokens.get(id)));
+      if (!result && canvas.ready) canvas.tokens.setTargets(previous.filter(id=>canvas.tokens.get(id)));
       resolve(result ? { tokens: result, allocation:shots>1?allocation.map(id=>canvas.tokens.get(id).document.uuid):null } : null);
     };
-    const confirm = () => { if (selected.size && (shots===1||allocation.length===shots)) finish([...selected].map(id => canvas.tokens.get(id))); };
+    const confirm = () => {
+      if(!selected.size||shots>1&&allocation.length!==shots)return;
+      const chosen=[...selected].map(id=>canvas.tokens.get(id));
+      if(chosen.some(t=>!t?.visible||t.isVisible===false||invalidTarget(policy,t.actor))){
+        ui.notifications.warn('Цель стала недоступна. Выберите цели заново.');finish(null);return;
+      }
+      finish(chosen);
+    };
     const el = prompt(`${activity.item.name} — ${many ? "выберите цели" : "щёлкните по цели"}`, { confirm: many ? confirm : null, cancel: () => finish(null) });
     const hint = el.querySelector(".nf-pick-hint");
     hint.textContent = many ? (shots>1?`Распределите ${shots} снаряда. Каждый щелчок назначает один; одну цель можно нажать несколько раз. Esc — начать заново.`:"Щелчок добавляет или убирает цель. Enter — применить.") : "ЛКМ — применить · Esc или ПКМ — отменить";
+    const choices=new Map();
+    const updateSelection=()=>{
+      canvas.tokens.setTargets([...selected]);
+      hint.textContent='Выбрано '+selected.size+(count>0?' из '+limit:'')+' · Enter — применить';
+      el.querySelector('[data-confirm]').disabled=!selected.size;
+      for(const [id,button] of choices){
+        button.setAttribute('aria-pressed',String(selected.has(id)));
+        button.disabled=!selected.has(id)&&selected.size>=limit;
+      }
+    };
+    const toggle=token=>{
+      if(selected.has(token.id))selected.delete(token.id);
+      else if(selected.size>=limit){hint.textContent='Можно выбрать не более '+limit+' целей. Снимите одну отметку.';return;}
+      else selected.add(token.id);
+      updateSelection();
+    };
+    if(allowed){
+      el.classList.add('nf-area-choice');
+      el.querySelector('strong').textContent=activity.item.name+' · выберите цели на карте или в списке';
+      const list=document.createElement('div');list.className='nf-area-list';
+      for(const t of candidates){
+        const b=document.createElement('button');b.type='button';b.title=t.name;
+        const icon=document.createElement('img');icon.src=t.document.texture.src;icon.alt='';
+        const title=document.createElement('span');title.textContent=t.name;b.append(icon,title);
+        b.onclick=()=>toggle(t);
+        choices.set(t.id,b);list.append(b);
+      }
+      el.insertBefore(list,hint);updateSelection();
+    }
     const key = e => {
       if (!["Escape", "Enter"].includes(e.key)) return;
       e.preventDefault(); e.stopImmediatePropagation();
       if (e.key === "Escape") finish(null); else if (many) confirm();
     };
+    // The placement click may still have its pointerup pending. Never treat it
+    // as the first target in the newly opened selector.
+    let awaitingPress=!!allowed;
     const intercept = e => {
       if (e.target !== view) return;
       e.preventDefault(); e.stopImmediatePropagation();
       if (e.type === "contextmenu") return finish(null);
-      if (e.type !== "pointerup" || e.button !== 0) return;
+      if(e.type==='pointerdown')awaitingPress=false;
+      if (awaitingPress || e.type !== "pointerup" || e.button !== 0) return;
       const screen = new PIXI.Point();
       canvas.app.renderer.events.mapPositionToPoint(screen, e.clientX, e.clientY);
       const point = canvas.stage.worldTransform.applyInverse(screen);
       const token = [...canvas.tokens.placeables].reverse().find(t => t.actor && t.actor.getFlag(ID,'banishment')?.scene!==t.document.parent.id && t.visible && t.isVisible !== false && t.bounds.contains(point.x, point.y));
       if (!token) { hint.textContent = "Нажмите на видимый токен существа."; return; }
+      if(allowed&&!allowed.has(token.id)){hint.textContent='Выберите доступную цель внутри области.';return;}
+      const reason=invalidTarget(policy,token.actor);
+      if(reason){hint.textContent=reason+' Выберите другую цель.';return;}
       if (!many) { canvas.tokens.setTargets([token.id]); return finish([token]); }
       if(shots>1){
         if(allocation.length<shots){allocation.push(token.id);selected.add(token.id);}
@@ -103,11 +225,7 @@ async function pickTokens(activity) {
         hint.textContent=`Снаряды: ${allocation.length} / ${shots} · `+[...selected].map(id=>`${canvas.tokens.get(id).name}: ${allocation.filter(x=>x===id).length}`).join(' · ');
         el.querySelector('[data-confirm]').disabled=allocation.length!==shots;return;
       }
-      if (selected.has(token.id)) selected.delete(token.id);
-      else if (selected.size < limit) selected.add(token.id);
-      canvas.tokens.setTargets([...selected]);
-      hint.textContent = `Целей: ${selected.size}${count > 0 ? ` / ${limit}` : ""} · Enter — применить`;
-      el.querySelector("[data-confirm]").disabled = !selected.size;
+      toggle(token);
     };
     const sceneHook = Hooks.on("canvasTearDown", () => finish(null));
     canvas.tokens.setTargets([]);
@@ -141,8 +259,16 @@ async function pickArea(activity) {
       region.updateShapeConstraints();
       return region;
     });
+    const policy=targetPolicy(activity);
     const tokens = canvas.tokens.placeables.filter(t => t.actor && t.visible && t.isVisible !== false
-      && regions.some(r => t.document.testInsideRegion(r)));
+      && areaContains(activity,regionData,regions,t.document)&&!invalidTarget(policy,t.actor));
+    if(policy.selectedArea){
+      if(!tokens.length)throw Error('В области нет подходящих целей. Ресурсы не потрачены.');
+      el.remove();
+      const choice=await pickTokens(activity,tokens);
+      if(!choice||scene!==canvas.scene)return null;
+      return {...choice,regionData,scene};
+    }
     canvas.tokens.setTargets(tokens.map(t => t.id));
     return { tokens, regionData, scene };
   } finally { Hooks.off("dnd5e.createMeasuredTemplate", hook); el.remove(); }
@@ -154,6 +280,16 @@ export async function pickTargets(activity,areaConfig={}) {
   active = true;
   Hooks.callAll("nativeFlowUpdated");
   try {
+    const feet=profile(activity.item).selfTeleport;
+    if(feet){
+      const token=activity.getUsageToken();
+      if(!token?.object)throw Error('Выберите токен заклинателя на сцене.');
+      const maximum=convertRange(feet);
+      const position=await pickManeuverDestination({token:token.uuid,maximum,vertical:true,
+        label:activity.item.name+' — выберите свободное видимое место в пределах '+maximum+' '+canvas.scene.grid.units,
+        validate:point=>validateTeleportPoint(token,point,feet)});
+      return position?{tokens:[token],position}:null;
+    }
     if(profile(activity.item).mageHand){const token=activity.getUsageToken();const position=await pickManeuverDestination({token:token.uuid,maximum:30});return position?{tokens:[token.object??token],position}:null;}
     if(identifier(activity.item)==='natures-ward'&&activity.activation.type==='bonus')activity=activity.item.clone({[`system.activities.${activity.id}.target.template`]:{type:'cube',size:'15',units:'ft'}},{keepId:true}).system.activities.get(activity.id);
     if(areaRule(activity)?.kind==='guardians'){const token=activity.getUsageToken();if(!token)throw new Error('Выберите токен заклинателя.');return {tokens:[token]};}

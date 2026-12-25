@@ -1,5 +1,5 @@
 import {ID} from './rules.mjs';
-import {actors,clone,incapacitated,onTurn,speed,remainingMovement,economy,canSpend,spend,capture,fingerprint,turn,isRestoring} from './state.mjs';
+import {guardSnapshot,actors,clone,incapacitated,onTurn,speed,remainingMovement,economy,canSpend,spend,capture,fingerprint,turn,isRestoring} from './state.mjs';
 import {distanceAt,convertRange} from './opportunity.mjs';
 import {tracksCost} from './state.mjs';
 import {recordManagedSummon} from './summons.mjs';
@@ -23,7 +23,7 @@ export function mountedTurnOwner(actor){
  return r.actor;
 }
 export function mountedActionAllowed(actor,cost,{common}={}){return cost!=='action'||!mountedTurnOwner(actor)||['dash','disengage','dodge'].includes(common);}
-export function mountedMovementAllowed(token,path){return !mountFor(token.actor)||path.every(p=>p.teleport||CONFIG.Token.movement.actions[p.action]?.teleport||['displace','fall','catForce'].includes(p.action));}
+export function mountedMovementAllowed(token,path){return !mountFor(token.actor)||path.every(p=>p.teleport||CONFIG.Token.movement.actions[p.action]?.teleport||['displace','fall','catForce','nativeFlowForced'].includes(p.action));}
 function rules(actor){const original=actor.system.details.originalClass,cls=actor.items.get(original)??Object.values(actor.classes??{})[0];return cls?.system.source?.rules??game.settings.get('dnd5e','rulesVersion')??'2024';}
 function unchanged(tx,before,clock){if(clock!==turn()||before!==fingerprint(capture(tx.scope))){const e=Error('Участники изменились во время выбора скакуна.');e.nativeFlowConflict=true;throw e;}}
 function mountable(rider,mount){return mount.actor&&!mountFor(mount.actor)&&mount.id!==rider.id&&mount.parent.id===rider.parent.id&&!incapacitated(mount.actor)&&sizes.indexOf(mount.actor.system.traits.size)>sizes.indexOf(rider.actor.system.traits.size)&&distanceAt(rider,mount)<=convertRange(5)+.01&&!riderFor(mount);}
@@ -39,7 +39,7 @@ function pointAllowed(rider,point,mount){
  return !canvas.scene.tokens.some(t=>t.actor&&t.id!==rider.id&&Math.abs(t.elevation-point.elevation)<canvas.scene.grid.distance&&point.x<t.x+t.width*size-.01&&point.x+w>t.x+.01&&point.y<t.y+t.height*size-.01&&point.y+h>t.y+.01);
 }
 export async function dismountPosition(tx,key,rider,mount){
- const before=fingerprint(capture(tx.scope)),clock=turn();tx.destinations??={};
+ const before=guardSnapshot(tx),clock=turn();tx.destinations??={};
  let point=tx.destinations[key]??await rpc(owner(rider.actor),'maneuver-destination',{token:mount.uuid,maximum:convertRange(5)});unchanged(tx,before,clock);
  if(!pointAllowed(rider,point,mount))throw Error('Для спешивания выберите свободное место в пределах 5 футов от скакуна.');tx.destinations[key]=point;return point;
 }
@@ -50,9 +50,9 @@ export async function performMount(tx,actor,{choose,move},data={}){
  if(mount){
   if(data.position){tx.destinations??={};tx.destinations['mount:dismount']=data.position;}const point=await dismountPosition(tx,'mount:dismount',rider,mount);
   await actor.unsetFlag(ID,'mounted');await spendMovement(actor,cost);if(edition==='2014'&&mountTurnKey())await actor.setFlag(ID,'mountedThisTurn',mountTurnKey());
-  await move(rider,[{...point,action:'displace'}],{nativeFlowMountResolved:true,animate:true},tx);await reconcileMounts();tx.results.push({name:actor.name,outcome:'Спешился',movement:cost});return;
+  await move(rider,[{...point,action:'nativeFlowForced'}],{nativeFlowMountResolved:true,animate:true},tx);await reconcileMounts();tx.results.push({name:actor.name,outcome:'Спешился',movement:cost});return;
  }
- const candidates=canvas.scene.tokens.filter(t=>mountable(rider,t)),before=fingerprint(capture(tx.scope)),clock=turn();if(!candidates.length)throw Error('Рядом нет доступного существа подходящего размера.');
+ const candidates=canvas.scene.tokens.filter(t=>mountable(rider,t)),before=guardSnapshot(tx),clock=turn();if(!candidates.length)throw Error('Рядом нет доступного существа подходящего размера.');
  const selected=data.mount??await choose(tx,'mount:target',actor,'Выбрать скакуна',candidates.map(t=>({id:t.uuid,name:t.name,img:t.texture.src})));unchanged(tx,before,clock);const target=candidates.find(t=>t.uuid===selected);if(!target||!mountable(rider,target))throw Error('Выбор скакуна отменён или стал недоступен.');
  const spirit=target.actor.getFlag(ID,'steed'),known=spirit?.owner===actor.uuid;
  if(!known){const confirmed=await rpc(gm(),'choose',{actor:actor.uuid,title:'Мастер · существо согласно и его тело подходит для верховой езды?',choices:[{id:'yes',name:'Да'},{id:'no',name:'Нет'}]});unchanged(tx,before,clock);if(confirmed!=='yes')throw Error('Существо не подходит для верховой езды.');}
@@ -60,7 +60,7 @@ export async function performMount(tx,actor,{choose,move},data={}){
  if(!['controlled','independent'].includes(mode))throw Error('Выбор управления скакуном отменён.');
  if(mode==='controlled'&&!known){const trained=await rpc(gm(),'choose',{actor:actor.uuid,title:edition==='2014'?'Мастер · скакун обучен и допускает управление? Разумные самостоятельные существа действуют независимо.':'Мастер · скакун обучен принимать всадника и подчиняться управлению?',choices:[{id:'yes',name:'Да'},{id:'no',name:'Нет'}]});unchanged(tx,before,clock);if(trained!=='yes')throw Error('Этот скакун действует независимо.');}
  await actor.setFlag(ID,'mounted',{mount:target.uuid,actor:target.actor.uuid,mode,edition});await spendMovement(actor,cost);if(edition==='2014'&&mountTurnKey())await actor.setFlag(ID,'mountedThisTurn',mountTurnKey());
-  const size=canvas.scene.grid.size;await move(rider,[{x:target.x+(target.width-rider.width)*size/2,y:target.y+(target.height-rider.height)*size/2,elevation:target.elevation,action:'displace'}],{nativeFlowMountResolved:true,nativeFlowMountTransition:true,animate:true},tx);await reconcileMounts();await recordManagedSummon(target);tx.results.push({name:actor.name,outcome:mode==='controlled'?'В седле · скакун управляемый':'В седле · скакун независимый',movement:cost});
+  const size=canvas.scene.grid.size;await move(rider,[{x:target.x+(target.width-rider.width)*size/2,y:target.y+(target.height-rider.height)*size/2,elevation:target.elevation,action:'nativeFlowForced'}],{nativeFlowMountResolved:true,nativeFlowMountTransition:true,animate:true},tx);await reconcileMounts();await recordManagedSummon(target);tx.results.push({name:actor.name,outcome:mode==='controlled'?'В седле · скакун управляемый':'В седле · скакун независимый',movement:cost});
 }
 /** Use the existing native companion-turn projection, without granting beast
  * class features or a second action bank to a controlled mount. */
@@ -84,9 +84,9 @@ export async function reconcileMounts(){
 /** Rider displacement is deliberate: no second movement cost or separate OA.
  * It still traverses the existing area event pipeline in the same journal. */
 export async function followMountedRider(token,{move,tx,options={},path=[]}){
- const rider=riderFor(token);if(!rider)return;const size=token.parent.grid.size,point={x:token.x+(token.width-rider.token.width)*size/2,y:token.y+(token.height-rider.token.height)*size/2,elevation:token.elevation,action:'displace'};
+ const rider=riderFor(token);if(!rider)return;const size=token.parent.grid.size,point={x:token.x+(token.width-rider.token.width)*size/2,y:token.y+(token.height-rider.token.height)*size/2,elevation:token.elevation,action:'nativeFlowForced'};
  if(['x','y','elevation'].every(k=>Math.abs(rider.token[k]-point[k])<.01))return;
- const translated=path.length?path.map(p=>({...p,x:p.x+(token.width-rider.token.width)*size/2,y:p.y+(token.height-rider.token.height)*size/2,elevation:p.elevation??token.elevation,action:'displace'})):[point];
+ const translated=path.length?path.map(p=>({...p,x:p.x+(token.width-rider.token.width)*size/2,y:p.y+(token.height-rider.token.height)*size/2,elevation:p.elevation??token.elevation,action:(p.teleport??CONFIG.Token.movement.actions[p.action]?.teleport)?'displace':'nativeFlowForced'})):[point];
   await move(rider.token,translated,{...options,nativeFlowMountResolved:true,nativeFlowMountedFollow:true,nativeFlowAreasResolved:true,animate:options.animate!==false},tx);
 }
 export const mountedOpportunityTarget=token=>{const r=riderFor(token);return r?.state.edition==='2014'?r.token:null;};
@@ -110,7 +110,7 @@ export async function resolveMountedFall(tx,event,{choose,roll,optionalBonus,aut
  }
  if(!falls){await actor.setFlag(ID,'mounted',{...state,proneSeen:{mount:mount.actor.statuses.has('prone'),rider:actor.statuses.has('prone')}});return;}
  const point=await dismountPosition(tx,key+':landing',rider,mount);await actor.unsetFlag(ID,'mounted');
- await move(rider,[{...point,action:'displace'}],{nativeFlowMountResolved:true,animate:true},tx);if(!standing)await actor.toggleStatusEffect('prone',{active:true,nativeFlowInfusionChecked:true});
+ await move(rider,[{...point,action:'nativeFlowForced'}],{nativeFlowMountResolved:true,animate:true},tx);if(!standing)await actor.toggleStatusEffect('prone',{active:true,nativeFlowInfusionChecked:true});
  await reconcileMounts();tx.turn=turn();tx.results.push({name:actor.name,outcome:standing?'Спешился на ноги · реакция':'Упал со скакуна'});
 }
 export async function settleMountedStatus(tx,api){
