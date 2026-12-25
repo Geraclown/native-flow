@@ -311,6 +311,11 @@ export function profile(item){
  const explicit=item.getFlag(ID,'mechanics');
  const base=explicit??counterspellProfile(item)??dispelMagicProfile(item)??(edition(item)==='2014'?legacyProfiles[identifier(item)]:null)??library[identifier(item)]??{};
  let p=foundry.utils.deepClone(base);if(nativeSummonRule(item)?.objectCommand)p.native=true;
+ // The LMoP staff casts Shield proactively. A separately learned Shield
+ // retains its incoming-hit reaction, including on the very same actor.
+ if(item.getFlag(ID,'wandSpell')?.defenseStaff&&identifier(item)==='shield'){
+  delete p.trigger;p.cost='action';
+ }
  if(identifier(item)==='slow')p.effect.slow=edition(item);
  if(p.only2024&&edition(item)==='2014')return {};
  if(['hold-person','hold-monster','clench-of-the-north-wind'].includes(identifier(item)))p.seeTarget=true;

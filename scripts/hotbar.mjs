@@ -15,6 +15,7 @@ import {mountAvailable,mountReady} from './mounted.mjs';
 import {COMMON_ACTIONS,commonAction,commonCost,commonBudget,bonusCommonKinds} from './facade.mjs';
 import {canSpend,actionCost,economy,remainingMovement,combatFor} from './facade.mjs';
 import {identifier,readySpell,magicAction,activityProfile,bonusDrink} from './library.mjs';
+import {staffCast,staffRestriction} from './wands.mjs';
 import {tracksCost} from './state.mjs';
 import {canRewind,rewindMovement} from './movement-undo.mjs';
 import {sections, levels, activityKey, spellLevel, resourceLabel, sectionOf, sectionOrder, sectionWeight, resizedFrame, splitSections, orderedActivities, moveActivity, shortcutFromEvent, shortcutLabel, bindShortcut} from './hud-layout.mjs';
@@ -211,6 +212,7 @@ function syncDividers() {
 }
 function actorActivities(actor) {
   return [...actor.items].filter(readySpell).flatMap(item => {
+    if(item.getFlag(ID,'wandSpell')?.defenseStaff)return [];
     const activities = [...(item.system.activities ?? [])];
     if (!activities.length) return [];
     if(panelOnly())return activities.filter(a=>a.visible!==false&&!a.isRider);
@@ -221,6 +223,7 @@ function actorActivities(actor) {
 }
 function usable(actor, activity) {
   if(panelOnly())return !!activity.canUse;
+  if(staffRestriction(activity))return false;
   if(talentKey(activity)==='will')return talentUsable(activity);
   if(!talentUsable(activity))return false;
   const options = {
@@ -384,12 +387,13 @@ function renderLibrary(actor, all, visible, layout, pending, conflict, locked) {
     const key = activityKey(a), chord = byActivity.get(key), name = label(a);
     const blocked = unavailable(actor, a, pending, conflict);
     const automatic = !panelOnly()&&support(a).automated;
-    const mark = !panelOnly()&&talentCost(a) ? `${talentCost(a)} Ци` : a.item.type === "spell" ? levels[spellLevel(a)] : automatic ? "" : "↗";
+    const staff=staffCast(a);
+    const mark = staff ? `${staff.charges} зар.` : !panelOnly()&&talentCost(a) ? `${talentCost(a)} Ци` : a.item.type === "spell" ? levels[spellLevel(a)] : automatic ? "" : "↗";
     const title = chord ? `${name} (${shortcutLabel(chord)})` : name;
     return `<div class="nf-slot" data-activity="${esc(a.uuid)}" data-key="${esc(key)}" draggable="${editing}">
       <button type="button" class="nf-use nf-${esc(panelCost(a))} ${automatic ? "nf-auto" : "nf-native"}" data-uuid="${esc(a.uuid)}" aria-label="${esc(title)}"
         ${editing ? `aria-pressed="${capture === key}" title="${esc(title)}"` : blocked ? 'aria-disabled="true"' : ""}>
-        <img src="${esc(talentKey(a)?a.img:a.item.img || a.img)}" draggable="false" alt="">${chord ? `<kbd>${esc(shortcutLabel(chord))}</kbd>` : ""}${mark ? `<span class="nf-slot-mark" aria-hidden="true">${esc(mark)}</span>` : ""}
+        <img src="${esc(staff||talentKey(a)?a.img:a.item.img || a.img)}" draggable="false" alt="">${chord ? `<kbd>${esc(shortcutLabel(chord))}</kbd>` : ""}${mark ? `<span class="nf-slot-mark" aria-hidden="true">${esc(mark)}</span>` : ""}
       </button></div>`;
   }
   const spellLevels = new Set(all.filter(a => a.item.type === "spell").map(spellLevel));
