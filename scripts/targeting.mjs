@@ -6,6 +6,7 @@ import {identifier,elementalDiscipline} from './library.mjs';
 import {areaRule,areaPlacementActivity} from './areas.mjs';
 import {convertRange} from './opportunity.mjs';
 import {validateTeleportPoint} from './movement.mjs';
+import {hasSteedChoice} from './steed.mjs';
 let active = false;
 export const isPicking = () => active;
 /** One voluntary straight movement, chosen by the creature's controller. */
@@ -113,7 +114,9 @@ export async function prepareUsage(activity, configure, usageConfig={}) {
     return false;
   });
   try {
-    await activity.use({ ...usageConfig, nativeFlowBypass: true, subsequentActions: false, create: { measuredTemplate: false, summons:false } }, { configure },
+    // Only the configuration pass needs the profile picker. Consumption and
+    // placement remain a single GM-managed summon, even when this is checked.
+    await activity.use({ ...usageConfig, nativeFlowBypass: true, subsequentActions: false, create: { measuredTemplate: false, summons:configure&&hasSteedChoice(activity) } }, { configure },
       { data: { flags: { [ID]: { preparation: request } } } });
     return prepared;
   } finally { Hooks.off("dnd5e.preActivityConsumption", hook); }

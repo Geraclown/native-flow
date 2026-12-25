@@ -42,6 +42,7 @@ export function responsePreview(tx,o,actor){
  const costs=[];
  if(o.reaction&&!o.detail?.includes('Реакция'))costs.push('Реакция');
  if(item?.documentName==='Item'){
+  if(eventProfile(item,t).staffShield)costs.push('2 заряда посоха');
   if(identifier(item)==='cutting-words')costs.push('1 кость вдохновения');
   if(item.flags[ID]?.talent==='adept'){
    const n=talentCost(item.system.activities.find(a=>talentKey(a)==='rebuke'));

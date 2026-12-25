@@ -60,6 +60,25 @@ export function wandUse(a){
  return record||cast?{record,item,cast,rule:wandSource(item),entry:cast?.flags?.[ID]?.wandCast}:null;
 }
 export const staffCast=a=>a?.flags?.[ID]?.wandCast?.source===defenseStaff?a.flags[ID].wandCast:null;
+// Offer the weapon itself, even on an existing actor without a cached spell.
+// The linked spell remains the single source for the effect and its lifetime.
+export function staffShieldCast(item){
+ if(item?.type!=='weapon'||!item.flags?.[ID]?.defenseStaff)return;
+ const cast=item.system.activities.get('nfStaffShield000');
+ if(cast?.type==='cast'&&staffCast(cast))return cast;
+}
+export function staffShieldAvailable(cast){
+ if(!cast?.canUse||staffShieldCast(cast.item)!==cast)return false;
+ if(cast.actor.effects.some(e=>e.active&&e.getFlag(ID,'key')?.startsWith('shield:')))return false;
+ try{validateWandUse(cast);return true;}catch{return false;}
+}
+export async function linkedSpell(cast){
+ if(cast.cachedSpell)return cast.cachedSpell;
+ const data=await cast.getCachedSpellData();
+ if(!data)throw Error('Не найдено связанное заклинание магического предмета.');
+ const [spell]=await cast.actor.createEmbeddedDocuments('Item',[data]);
+ return spell;
+}
 export function staffRestriction(a){
  const entry=staffCast(a);if(!entry)return '';
  const item=a.item,s=item.system;

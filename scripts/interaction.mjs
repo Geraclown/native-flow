@@ -274,6 +274,12 @@ function skipNewlyDead(tx,key,expected,current){
  tx.targets=tx.targets.filter(id=>!gone.has(id));
  return true;
 }
+// Snapshot both settings for the whole action, including rerolls. Explicit
+// interactive/non-interactive API calls still override both prompts.
+export function manualRollOptions(interactive){
+ return {manual:interactive??game.settings.get(ID,'manualRolls'),
+  manualDamage:interactive??game.settings.get(ID,'manualDamageRolls')};
+}
 export async function roll(tx,key,spec){
  tx.usedRolls??={};tx.usedRolls[key]=true;
  if(actions.prepareD20)spec=await actions.prepareD20(tx,key,spec);
@@ -298,7 +304,9 @@ export async function roll(tx,key,spec){
  const actor=fromUuidSync(spec.actor),user=owner(actor);
  let result;const before=capture(tx.scope??[tx.actor]),expectedTurn=turn();
  try{
- if(tx.manual&&spec.kind!=='formula'){
+ // dnd5e also uses rollDamage for healing. Keep that on the general setting.
+ const prompt=spec.kind==='damage'&&!spec.healing?(tx.manualDamage??tx.manual):tx.manual;
+ if(prompt&&spec.kind!=='formula'){
   const id=foundry.utils.randomID(),req={...spec,id,status:'pending',label:`${spec.label??labels[spec.kind]} · ${actor.name}`};
   tx.requests??=[];tx.requests.push(req);tx.status='awaiting_rolls';
   const promise=new Promise((resolve,reject)=>{pending.set(id,{actor:actor.uuid,resolve,reject,tx,timer:setTimeout(()=>{pending.delete(id);reject(new Error('Время ожидания броска истекло.'));},600000)});});

@@ -1,5 +1,5 @@
 import {ID} from './rules.mjs';
-import {nativeSummonRule} from './summon-rules.mjs';
+import {nativeSummonRule,deathKnightSteed} from './summon-rules.mjs';
 import {guardSnapshot,clone,canSpend,spend,incapacitated,isRestoring,actors,capture,fingerprint,turn} from './state.mjs';
 import {recordManagedSummon,syncManagedSummons,setManagedSummonPocket} from './summons.mjs';
 import {distanceAt,convertRange} from './opportunity.mjs';
@@ -16,6 +16,9 @@ export function steedBond(actor){
  return {...effect.getFlag(ID,'steed'),effect,rule,record,scene,token,actor:token?.actor};
 }
 const modernForms={
+ phbostFiend00000:{type:'fiend',attack:'phbaoiOtherworld',special:'phbaoiFellGlareF'},
+ phbostCelestial0:{type:'celestial',attack:'phbaoiOtherworld',special:'phbaoiHealingTou'},
+ phbostFey0000000:{type:'fey',attack:'phbaoiOtherworld',special:'phbaoiFeyStepFey'},
  iJ5N7XTCOcAxt4CG:{type:'fiend',attack:'SSviyB3aiDyOkZ7V',special:'WJS7r5OMgz3rxxZ3'},
  p4cklsS2sqVzYBIz:{type:'fiend',attack:'Mc32DipmaTgWJyVt',special:'gtdJQdpv6k2COiB8'},
  RvOB982Yd5EcqRII:{type:'celestial',attack:'gve1bUO46P3zyTKi',special:'conB4O6HnWvizTr5'},
@@ -24,11 +27,28 @@ const modernForms={
  IyIcB7zCuxLWK4zv:{type:'fey',attack:'ESOlPUM2ECqIN8Ku',special:'7X6CzSnnUcB1nqAr'}
 };
 const flightForms=new Set(['p4cklsS2sqVzYBIz','kMzYopXl3POXM8Eu','IyIcB7zCuxLWK4zv']);
+const undeadProfiles=['nfSteedUndead001','nfSteedUndead002'];
+export const hasSteedChoice=a=>a.type==='summon'&&a.profiles.some(p=>undeadProfiles.includes(p._id));
+const undeadName='Скакун-нежить',undeadIcon='modules/native-flow/icons/ebon/undead-steed.png';
+export function applySteedAppearance(profile,actor,token){
+ if(!undeadProfiles.includes(profile?._id))return;
+ actor.name=token.name=undeadName;
+ actor.img=token.texture.src=undeadIcon;
+ if(token.ring)token.ring.enabled=false;
+}
 /** Correct the installed profile gates, not the compendium or unrelated summons. */
 export function steedActivity(a){
  if(a.type!=='summon'||steedEdition(a.item)!=='2024')return a;
- const profiles=Array.from(a.profiles,p=>clone(p.toObject?.()??p));
- for(const p of profiles)if(modernForms[p.uuid?.split('.').at(-1)])p.level=flightForms.has(p.uuid.split('.').at(-1))?{min:4,max:null}:{min:null,max:3};
+ // Use the installed fiend's native stat block as a template. The unique
+ // profile id, not its shared source UUID, determines the summoned creature.
+ const profiles=Array.from(a.profiles,p=>clone(p.toObject?.()??p)).filter(p=>!undeadProfiles.includes(p._id));
+ const knight=deathKnightSteed(a.item);
+ for(const p of [...profiles]){
+  const id=p.uuid?.split('.').at(-1),form=modernForms[id];if(!form)continue;
+  const flight=flightForms.has(id);
+  p.level=id.startsWith('phbost')?{min:null,max:null}:flight?{min:4,max:null}:{min:null,max:3};
+  if(knight&&form.type==='fiend')profiles.push({...clone(p),_id:undeadProfiles[Number(flight)],name:undeadName});
+ }
  return a.item.clone({[`system.activities.${a.id}.profiles`]:profiles,[`system.activities.${a.id}.bonuses.attackDamage`]:'',[`system.activities.${a.id}.bonuses.healing`]:''},{keepId:true}).system.activities.get(a.id);
 }
 export async function prepareSteedSummon(a,tx,usage,{choose}){
@@ -53,7 +73,10 @@ export async function beginSteedSummon(a){
 }
 function nativeActivity(type,id,activation='action',range=5){return {_id:id,type,activation:{type:activation},consumption:{spellSlot:false,targets:activation==='bonus'?[{type:'itemUses',target:'',value:'1',scaling:{}}]:[]},range:{override:true,units:'ft',value:String(range)},target:{override:true,affects:{type:'creature',count:'1'}},duration:{override:true,units:'inst'},effects:[]};}
 async function configureModernSteed(a,tx,token,source){
- const identity=modernForms[source.split('.').at(-1)];if(!identity)throw Error('Неизвестный родной профиль потустороннего скакуна.');
+ const id=source.split('.').at(-1),base=modernForms[id];if(!base)throw Error('Неизвестный родной профиль потустороннего скакуна.');
+ const undead=undeadProfiles.includes(tx.summons?.profile);
+ if(undead&&(!deathKnightSteed(a.item)||base.type!=='fiend'))throw Error('Недоступный профиль скакуна-нежити.');
+ const identity=undead?{...base,type:'undead'}:base;
  const level=Number(a.getRollData({deterministic:true}).item.level),data=a.getRollData(),ability=a.ability??a.actor.system.attributes.spellcasting,mod=a.actor.system.abilities[ability]?.mod,dc=a.actor.system.abilities[ability]?.dc??a.actor.system.attributes.spell.dc;
  if(!Number.isFinite(level)||!Number.isFinite(mod)||!Number.isFinite(dc))throw Error('Не удалось вычислить параметры заклинания скакуна.');
  const attack=token.actor.items.get(identity.attack),special=token.actor.items.get(identity.special);if(!attack||!special)throw Error('В родном профиле скакуна отсутствуют способности.');
@@ -68,8 +91,21 @@ async function configureModernSteed(a,tx,token,source){
  if(type==='heal')activity.healing={number:2,denomination:8,bonus:String(level),types:['healing'],custom:{enabled:false},scaling:{mode:''}};
  else if(type==='save'){activity.save={ability:['wis'],dc:{calculation:'',formula:String(dc)}};activity.damage={parts:[],onSave:'none'};}
  else activity.target={override:true,affects:{type:'self'},prompt:false};
- await special.update({'system.activities':{[specialId]:activity},'system.uses':{max:'1',spent:0,recovery:[{period:'lr',type:'recoverAll'}]},[`flags.${ID}.mechanics`]:type==='save'?{native:true,seeTarget:true,steedGlare:true,saveEffect:{status:'frightened',expiry:'sourceNextEnd',seconds:12,replaceNative:true}}:type==='utility'?{native:true,steedStep:true}:{native:true}});
- await token.actor.update({'system.details.type.value':identity.type,[`flags.${ID}.steed`]:{owner:a.actor.uuid,edition:'2024',level,source,creatureType:identity.type},'system.attributes.hp.value':token.actor.system.attributes.hp.max});
+ const mechanics=undead?{native:true,effect:{ghostlyStride:true,expiry:'currentEnd',seconds:6,replaceNative:true}}:type==='save'?{native:true,seeTarget:true,steedGlare:true,saveEffect:{status:'frightened',expiry:'sourceNextEnd',seconds:12,replaceNative:true}}:type==='utility'?{native:true,steedStep:true}:{native:true};
+ const uses={max:'1',spent:0,recovery:[{period:'lr',type:'recoverAll'}]};
+ if(undead){
+  // Replace the glare on the unlinked synthetic actor only. Reusing its
+  // existing save activity would keep the original type in dnd5e.
+  const name='Призрачная поступь';
+  activity.name=name;activity.range={override:true,units:'self'};activity.duration={override:true,units:'round',value:'1'};
+  const text='<p>До конца хода скакун и всадник могут проходить сквозь существ и предметы. Такой путь стоит вдвое дороже. Если ход закончен внутри предмета, мастер применяет к обоим [[/damage 1d10 force]] силового урона.</p>';
+  await token.actor.deleteEmbeddedDocuments('Item',[special.id]);
+  await token.actor.createEmbeddedDocuments('Item',[{name,type:'feat',img:undeadIcon,system:{identifier:'ghostly-stride',description:{value:text},activities:{[specialId]:activity},uses},flags:{[ID]:{mechanics}}}]);
+  await attack.update({name:'Потусторонний пинок','system.description.value':'<p>Рукопашная атака с бонусом заклинателя. При попадании наносит 1к8 + '+level+' некротического урона.</p>'});
+ }else await special.update({'system.activities':{[specialId]:activity},'system.uses':uses,[`flags.${ID}.mechanics`]:mechanics});
+ const extra={};
+ if(id.startsWith('phbost')&&level>=4)extra[token.actor._source.system.attributes.movement.speeds?'system.attributes.movement.speeds.fly':'system.attributes.movement.fly']='60';
+ await token.actor.update({...extra,'system.details.type.value':identity.type,[`flags.${ID}.steed`]:{owner:a.actor.uuid,edition:'2024',level,source,creatureType:identity.type},'system.attributes.hp.value':token.actor.system.attributes.hp.max});
  return identity.type;
 }
 export async function finishSteedSummon(a,tx,effect,tokens){
@@ -126,4 +162,36 @@ export async function useSteedStep(tx,a,{move}){
  if(tx.position){tx.destinations??={};tx.destinations['steed:step']=tx.position;}
  await wildTeleport(tx,'steed:step',a.actor,60,{see:false,ignoreTokens:rider?[rider.token.id]:[],move:(token,path,options)=>move(token,path,options,tx)});
  await recordManagedSummon(token);tx.results.push({name:a.actor.name,outcome:'Фейский шаг',rider:rider?.actor.name});return true;
+}
+
+// Keep Foundry movement, terrain, opportunities and the existing mounted
+// follow path. Only the active steed and its attached rider can pass through.
+function phasingMount(token){
+ const actor=token?.actor;if(!actor)return null;
+ const horse=actor.getFlag(ID,'steed')?.creatureType==='undead'?token:mountFor(actor);
+ return horse?.actor?.getFlag(ID,'steed')?.creatureType==='undead'&&horse.actor.effects.some(e=>e.active&&e.getFlag(ID,'recipe')?.ghostlyStride)?horse:null;
+}
+const voluntary=action=>!['displace','fall','catForce','nativeFlowForced'].includes(action)&&!CONFIG.Token.movement.actions[action]?.teleport;
+export function registerGhostlyStride(){
+ const proto=CONFIG.Token.objectClass.prototype,constrain=proto.constrainMovementPath,measure=proto._getMovementCostFunction;
+ proto.constrainMovementPath=function(path,options={}){
+  const mount=phasingMount(this.document);
+  if(mount&&path.slice(1).every(p=>voluntary(p.action)||mount!==this.document&&p.action==='nativeFlowForced'))options={...options,ignoreWalls:true,ignoreTokens:true};
+  return constrain.call(this,path,options);
+ };
+ proto._getMovementCostFunction=function(options){
+  const native=measure.call(this,options),mount=phasingMount(this.document);
+  if(!mount)return native;
+  const rider=riderFor(mount)?.token,grid=mount.parent.grid;
+  const occupants=mount.parent.tokens.filter(t=>t.id!==mount.id&&t.id!==rider?.id&&t.actor?.system.isCreature&&t.level===mount.level&&(!options?.preview||game.user.isGM||t.object?.visible));
+  const center=p=>Number.isFinite(p.i)?{...grid.getCenterPoint(p),elevation:(p.k??0)*grid.distance}:p;
+  return (from,to,distance,segment)=>{
+   const cost=native(from,to,distance,segment);
+   if(!voluntary(segment.action)||cost<=0||cost>=2*distance||segment.terrain?.difficultTerrain)return cost;
+   const start=center(from),end=center(to);
+   const occupied=occupants.some(t=>t.object?.bounds.contains(end.x,end.y)&&t.elevation<=end.elevation&&end.elevation<t.elevation+(t.depth||1)*grid.distance);
+   const solid=occupied||CONFIG.Canvas.polygonBackends.move.testCollision(start,end,{type:'move',mode:'any'});
+   return solid?cost+distance:cost;
+  };
+ };
 }
