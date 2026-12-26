@@ -5,6 +5,7 @@ import {activeAreas,areaContainsToken} from './areas.mjs';
 import {elementalDiscipline} from './library.mjs';
 
 const names={fire:'Огонь',cold:'Холод',thunder:'Звук',force:'Силовой'};
+export const fangElementName=type=>names[type]??names.fire;
 const icons={fire:'fire/flame-burning-fist-strike',cold:'water/barrier-ice-crystal-wall-jagged-blue',thunder:'lightning/bolt-strike-clouds-blue',force:'earth/strike-fist-stone-light'};
 const types=Object.keys(names);
 export const talentKey=a=>a?.flags?.[ID]?.talentAction;
@@ -117,6 +118,19 @@ export async function endFlight(actor){
  const ids=actor.effects.filter(e=>e.getFlag(ID,'adeptFlight')).map(e=>e.id);
  if(ids.length)await deleteEffects(actor,ids);
 }
+// A change of combat, never a change of world time, resets the Adept.
+// Old copies of the flight effect have the combat ID only in adeptProgress.
+export async function reconcileAdept(actor){
+ const old=actor.getFlag(ID,'adeptProgress');
+ if(!old&&!aura(actor))return;
+ const c=combatFor(actor);if(!c)return;
+ const expired=actor.effects.filter(e=>{
+  if(!e.getFlag(ID,'adeptFlight'))return false;
+  return (e.getFlag(ID,'adeptCombat')??old?.combat??e._source.start?.combat)!==c.id;
+ });
+ if(expired.length)await deleteEffects(actor,expired.map(e=>e.id));
+ if(old&&old.combat!==c.id)await actor.setFlag(ID,'adeptProgress',{combat:c.id,hit:[],used:false});
+}
 function requireKi(actor,cost){
  const pool=ki(actor);
  if(!(pool?.system.uses.value>=cost))throw Error(`Требуется ${cost} Ци. Осталось ${pool?.system.uses.value??0}.`);
@@ -149,9 +163,11 @@ export async function switchElement(tx,a,choose,fangs=false){
  if(!fangs&&!parts.length)return;
  const base=fangs?'fire':parts[0]?.types?.first?.()??Array.from(parts[0]?.types??[])[0];
  const p=progress(actor,combatFor(actor));
- const opts=types.filter(t=>t!==base).map(id=>({id,name:names[id],img:'icons/magic/'+icons[id]+'.webp',detail:'1 Ци'+(p.hit.includes(id)?' · уже нанесён':'')}));
- const selected=await choose(tx,fangs?'adept:fangs':'adept:change',actor,'Изменить стихию · пропустить, чтобы оставить '+(names[base]??'исходный урон'),opts);
- if(!selected)return;
+ const opts=types.filter(t=>fangs||t!==base).map(id=>({id,name:names[id],img:'icons/magic/'+icons[id]+'.webp',
+  detail:(id===base?'Без доплаты':'1 Ци')+(!p.used&&p.hit.includes(id)?' · уже учтено':'')}));
+ const title=fangs?'Изменить стихию · до конца хода':'Изменить стихию · пропустить, чтобы оставить '+(names[base]??'исходный урон');
+ const selected=await choose(tx,fangs?'adept:fangs':'adept:change',actor,title,opts);
+ if(!selected||fangs&&selected===base)return;
  if(!opts.some(o=>o.id===selected))throw Error('Неизвестная стихия.');
  await payPoint(actor);
  return selected;
@@ -192,13 +208,17 @@ export async function activateAvatar(tx,a){
  const [effect]=await actor.createEmbeddedDocuments('ActiveEffect',[{
   name:'Аватар стихий · полёт 60 футов',type:'base',img:a.img,transfer:false,origin:feat.uuid,
   system:{changes:[{_id:foundry.utils.randomID(),key:'system.attributes.movement.fly',type:'upgrade',value:String(flightBase(actor))}]},
-  flags:{[ID]:{adeptFlight:true,source:feat.uuid}}
+  flags:{[ID]:{adeptFlight:true,adeptCombat:c.id,source:feat.uuid}}
  }]);
  if(!effect?.active||!awakened(actor))throw Error('Не удалось войти в Аватар стихий.');
  tx.results.push({name:actor.name,outcome:'Ци восстановлена · полёт 60 футов · открыты 4 заклинания'});
  return true;
 }
 export function talentHooks(isGM,enqueue){
+ Hooks.on('createCombatant',member=>{
+  if(!game.ready||!isGM()||!member.parent.started||!member.actor)return;
+  enqueue(async()=>{if(!isRestoring()&&member.actor)await reconcileAdept(member.actor)}).catch(console.error);
+ });
  const reconcile=item=>{
   const actor=item.actor;
   if(!actor||!game.ready||!isGM()||isRestoring()||!aura(actor))return;

@@ -295,7 +295,7 @@ const legacyProfiles={
  'commanders-strike':{trigger:'use',activity:'utility',cost:'action',extraCost:'bonus',replaceAttack:true,maneuver:true,maneuverUse:'command'},
  'grappling-strike':{trigger:'hit',activity:'utility',cost:'bonus',maneuver:true,ownTurn:true,rider:{weapon:true,melee:true},grapple:true}
 };
-export const identifier=item=>aliases[mechanicIdentifier(item)]??mechanicIdentifier(item);
+export const identifier=item=>{const id=mechanicIdentifier(item);return aliases[id]??id;};
 export const equipped=item=>!!item.system.equipped&&(!item.system.attunement||item.system.attuned);
 export function recordedActivity(uuid,data,actor){
  const live=fromUuidSync(uuid,{strict:false}),item=live?.item?live.item.clone(data,{keepId:true}):new CONFIG.Item.documentClass(data,{parent:actor});
@@ -310,6 +310,7 @@ export const readySpell=item=>!item.getFlag(ID,'pactWeapon')?.pocket&&!item.getF
 export function profile(item){
  if(item.getFlag(ID,'formStored'))return {};
  const explicit=item.getFlag(ID,'mechanics');
+ if(!explicit&&item.type==='weapon'&&['bless','divine-favor'].includes(identifier(item)))return {};
  const base=explicit??counterspellProfile(item)??dispelMagicProfile(item)??(edition(item)==='2014'?legacyProfiles[identifier(item)]:null)??library[identifier(item)]??{};
  let p=foundry.utils.deepClone(base);if(nativeSummonRule(item)?.objectCommand)p.native=true;
  // The cached copy handles proactive casts. Only the weapon offers the

@@ -1,7 +1,7 @@
 import {carryTurnReset} from './state.mjs';
 import {alignFreshTurn} from './late-response.mjs';
 import {chatChoice,registerReactionChat,beginResponse,finishResponse,authorizeResponse,replaying} from './reaction-chat.mjs';
-import {talentKey,validateTalent,checkTalentCost,payTalent,switchElement,changeDamage,willToLive,tremorGround,offerRebuke,countElements,boltAdvantage,activateAvatar,resolveActivity} from './talents.mjs';
+import {talentKey,validateTalent,checkTalentCost,payTalent,switchElement,changeDamage,willToLive,tremorGround,offerRebuke,countElements,boltAdvantage,activateAvatar,resolveActivity,fangElementName} from './talents.mjs';
 import {ebon,ebonAction,validateEbon,ebonAfterSave,ebonKill,ebonIgnore,ebonHit,ebonStrike,ebonRiderEffect,ebonSave,bloodGuard,ebonSummon} from './ebon-blade.mjs';
 import {validateBardActivity,prepareBardUsage,superiorRecovery,validateBardGrant,bardicEffect,consumeOptionalDie,optionalD20Effects,optionalD20Failure} from './bard-base.mjs';
 import {hunterFeature,hunterScope,hunterWeaponForShot,hunterVolley,hunterEligible,hunterRedirectTargets,hunterHit,hunterAfterAttack,prepareHunterMulti,resolveHunterMulti,validateHunterActivity} from './hunter-2014.mjs';
@@ -489,7 +489,7 @@ async function run(data,user){
    }
   await payPrimalCommand(tx,a.actor,{attack,cost,choose:chooseAbility});
   if(fangs){
-   const chosen=await chooseAbility(tx,'attackAction:fangs',a.actor,'Действие Атака',[{id:fangs.uuid,name:fangs.name,img:fangs.img,detail:'1 ци · до конца хода: безоружные удары огнём, досягаемость +10 футов'}]);
+   const chosen=await chooseAbility(tx,'attackAction:fangs',a.actor,'Действие Атака',[{id:fangs.uuid,name:fangs.name,img:fangs.img,detail:'1 Ци · огонь до конца хода · досягаемость +10 футов'}]);
    if(chosen){const original=fangs.system.activities.find(x=>x.type==='damage')??fangs.system.activities.contents[0],activation=original.item.clone({['system.activities.'+original.id+'.type']:'utility',['system.activities.'+original.id+'.activation.type']:'special'},{keepId:true}).system.activities.get(original.id);const used=await consume(activation),fangElement=await switchElement(tx,original,chooseAbility,true);await applyEffects(used.activity,tx,[a.actor],{extra:{unarmedFire:true,fangElement,expiry:'sourceEnd',seconds:6,replaceNative:true}});}
    a=adaptActivity(a);validateRange(a,targets);
   }
@@ -976,9 +976,12 @@ async function bonusDamage(tx,key,a,target,attack,baseType,baseProperties=new Se
  for(let index=0;index<40;index++){
   const choices=(await available(a.actor,'hit',a,target,attack,tx)).filter(i=>!usedItems.has(i.uuid));if(!choices.length)break;
   const legacy=choices.find(i=>tx.decisions?.[`hit:${key}:${i.id}`]===i.uuid||tx.choices?.[`hit:${key}:${i.id}`]===i.uuid);
-  const selected=legacy?.uuid??await chooseAbility(tx,`hit-choice:${key}:${index}`,a.actor,'После попадания',choices.map(i=>({
-   id:i.uuid,name:i.name,img:i.img,...(identifier(i)==='fangs-of-the-fire-snake'?{detail:'Дополнительный урон за 1 Ци. При пропуске удар сохраняется.'}:{})
-  })));if(!selected)break;
+  const selected=legacy?.uuid??await chooseAbility(tx,`hit-choice:${key}:${index}`,a.actor,'После попадания',choices.map(i=>{
+   const option={id:i.uuid,name:i.name,img:i.img};
+   if(identifier(i)!=='fangs-of-the-fire-snake')return option;
+   const element=tx.flurryAttack?'fire':recipes(a.actor).find(r=>r.unarmedFire)?.fangElement;
+   return {...option,name:i.name+' · усиление',detail:fangElementName(element)+' · дополнительный урон за 1 Ци. Пропустить — оставить обычный урон.'};
+  }));if(!selected)break;
   const item=choices.find(i=>i.uuid===selected);if(!item)throw new Error('Способность больше недоступна.');usedItems.add(item.uuid);
   const choiceKey=`hit:${key}:${item.id}`;
   if(profile(item).steelJolt){extras.push(...await resolveArcaneJolt(tx,choiceKey,item,a,target,attack,{choose:chooseAbility,invoke,roll,applyDamage}));continue;}

@@ -35,7 +35,33 @@ export function laaruIdentity(item){
  if(item.system.source?.rules!=='2014'&&!(mistaggedArtificerInfusions.has(id)&&item.system.identifier===''&&['TCoE','TCE'].includes(item.system.source?.book)))return null;
  return row&&(row.identifier===item.system.identifier||generatedArtificerIdentifiers[id]===item.system.identifier)?{...row,id,uuid:`Compendium.laaru-dnd5-hw.${row.pack}.Item.${id}`} : null;
 }
-export const mechanicIdentifier=item=>laaruIdentity(item)?.mechanic??item?.system?.identifier??'';
+// An owned copy may have lost its pack link or acquired a new identifier
+// during import. Recover only the spell identity, never edit the sheet.
+const paladinSpellSources=new Map([
+ ['Compendium.laaru-dnd5-hw.spells.Item.jYsMCeg6AbSHzq1F','bless'],
+ ['Compendium.laaru-dnd5-hw.spells.Item.WO8AgSsdM8ZaqWBD','divine-favor'],
+ ['Compendium.dnd5e.spells.Item.8dzaICjGy6mTUaUr','bless'],
+ ['Compendium.dnd5e.spells.Item.8MICCMeOXT3aJUy9','divine-favor'],
+ ...['dnd5e.spells24','fifthpendium.spells'].flatMap(pack=>[
+  ['Compendium.'+pack+'.Item.phbsplBless00000','bless'],
+  ['Compendium.'+pack+'.Item.phbsplDivineFavo','divine-favor']
+ ])
+]);
+export function mechanicIdentifier(item){
+ const known=laaruIdentity(item)?.mechanic,id=item?.system?.identifier??'';
+ if(known||item?.type!=='spell'||item.system?.level!==1||id==='bless'||id==='divine-favor')return known??id;
+ const source=canonicalUuid(item._stats?.compendiumSource??item.flags?.dnd5e?.sourceId??item.flags?.[ID]?.laaruSource);
+ const linked=paladinSpellSources.get(source);
+ if(linked)return linked;
+ if(/^blagoslovenie-+bless$/i.test(id))return 'bless';
+ if(/^(?:milost-bozhestva|bozhestvennoe-blagovolenie)-+divine-favor$/i.test(id))return 'divine-favor';
+ // Last resort for unlinked, localized copies. Avoid substring matches
+ // such as Blessing of the Forge and similarly named homebrew attacks.
+ const name=item.name?.trim().replace(/\s+/g,' ')??'';
+ if(item.system.school==='enc'&&/^(?:bless|благословение(?:\s*(?:\/\s*bless|\[bless\]|\(bless\)))?)$/i.test(name))return 'bless';
+ if(['evo','trs'].includes(item.system.school)&&/^(?:divine favor|(?:милость божества|божественное благоволение)(?:\s*(?:\/\s*divine favor|\[divine favor\]|\(divine favor\)))?)$/i.test(name))return 'divine-favor';
+ return id;
+}
 
 function divineSmiteSlotCost(){
  return {spellSlot:false,scaling:{allowed:true,max:'8'},targets:[{type:'spellSlots',target:'1',value:'1',scaling:{mode:'level',formula:'1'}}]};

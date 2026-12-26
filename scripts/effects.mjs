@@ -5,6 +5,7 @@ import {reconcileLevistus} from './tomb.mjs';
 import {guardInfusionStatuses} from './infusion-powers.mjs';
 import {reconcileSlowCasting} from './slow.mjs';
 import {reconcileReady} from './ready.mjs';
+import {reconcileAdept,fangElementName} from './talents.mjs';
 import {reconcileMounts} from './mounted.mjs';
 import {syncManagedSummons} from './summons.mjs';
 import {reconcileStoredCaches} from './spell-storing.mjs';
@@ -85,6 +86,7 @@ export async function applyEffects(a,tx,targets,{extra,concentration,saved=false
    if(recipe.rage)for(const type of ['bludgeoning','piercing','slashing'])data.system.changes.push(change('system.traits.dr.value',type));
    for(const type of recipe.resistances??[])data.system.changes.push(change('system.traits.dr.value',type));
    for(const status of recipe.immunities??[])data.system.changes.push(change('system.traits.ci.value',status));
+   if(recipe.unarmedFire)data.name=effectSource.name+' · '+fangElementName(recipe.fangElement);
    if(recipe.adeptIce){data.name='Сковывающий лёд Раймы';data.img=a.img;}
    if(recipe.adeptIce)data.system.changes.push({...change('system.attributes.movement.multiplier',0,'multiply'),phase:'initial'});
    if(recipe.speedMultiplier)data.system.changes.push({...change('system.attributes.movement.multiplier',recipe.speedMultiplier,'multiply'),phase:'initial'});
@@ -265,7 +267,7 @@ async function doReconcileEffects(){
   await reconcilePolymorph(actor);
   await reconcileBanishment(actor);
   await reconcileRageArmor(actor);
-  await reconcileSlowCasting(actor);await reconcileReady(actor);
+  await reconcileSlowCasting(actor);await reconcileReady(actor);await reconcileAdept(actor);
   await dependentEffects(actor);
   const lights=recipes(actor).filter(r=>r.tokenLight||r.tokenDimLight).map(r=>({bright:r.tokenLight??0,dim:r.tokenLight??r.tokenDimLight})),tinkerLight=tinkeringLight(actor);if(tinkerLight)lights.push(tinkerLight);
   let savedLight=actor.getFlag(ID,'wildLight');
@@ -289,6 +291,12 @@ async function doReconcileEffects(){
    // short actions for that particular combat, including on reconnect.
    const startCombat=e._source.start?.combat;
    if(startCombat&&(f.recipe?.unarmedFire||['disengage','dodge'].includes(f.commonAction))&&!game.combats.has(startCombat))return true;
+   // Repair effects left on the sheet by a missed end of turn in older builds.
+   // A rest can advance the clock without changing the combat turn.
+   if((f.recipe?.unarmedFire||f.commonAction==='disengage')&&f.sourceTurn){
+    const combat=combatFor(actor);
+    if(combat?.combatant&&(startCombat&&startCombat!==combat.id||f.sourceTurn!==`${combat.round}:${combat.turn}`))return true;
+   }
    if(f.recipe?.rage&&rageMustEnd(actor,{effect:e,...f.recipe}))return true;
    // Foundry/dnd5e expire native timed effects themselves. Deleting on the same
    // clock update races dnd5e's asynchronous _onUpdate deletion. Keep our clock
