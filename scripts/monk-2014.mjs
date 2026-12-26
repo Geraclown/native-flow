@@ -1,4 +1,5 @@
 import {ID} from './rules.mjs';
+import {mechanicIdentifier} from './compatibility.mjs';
 import {guardSnapshot,capture,fingerprint,turn} from './state.mjs';
 
 /** Exact installed 2014 features. Total character level never substitutes for monk level. */
@@ -20,6 +21,15 @@ export const monkFeatureRule=item=>item?.system?.source?.rules==='2014'?monkSour
 export const monkLevel=actor=>Number(actor?.items?.find(i=>i.type==='class'&&i.system.identifier==='monk'&&i.system.source.rules==='2014')?.system.levels??0);
 export const monkFeature=(actor,key)=>actor?.items?.find(i=>{const r=monkFeatureRule(i);return r?.key===key&&monkLevel(actor)>=r.level;});
 const noArmor=actor=>!actor?.items?.some(i=>i.type==='equipment'&&i.system.equipped&&['light','medium','heavy','shield'].includes(i.system.type?.value));
+// Test the actual Attack action, not hits, current targets or other weapons in the inventory.
+export function martialArtsAttack(actor,activity){
+ if(activity?.type!=='attack'||!actor?.classes?.monk||!monkLevel(actor))return false;
+ const item=activity.item,{type,properties}=item.system;
+ const monkWeapon=item.type==='weapon'&&(type?.baseItem==='shortsword'||
+  type?.value==='simpleM'&&!properties?.has('hvy')&&!properties?.has('two'));
+ if(!monkWeapon&&mechanicIdentifier(item)!=='unarmed-strike')return false;
+ return noArmor(actor)&&actor.items.some(i=>i.type==='feat'&&i.system.source?.rules==='2014'&&mechanicIdentifier(i)==='martial-arts');
+}
 export function monkPassiveSuppressed(effect){
  const rule=effect?.getFlag(ID,'monkPassive');if(!rule)return false;
  const item=effect.parent,actor=item?.actor??(item?.documentName==='Actor'?item:null);

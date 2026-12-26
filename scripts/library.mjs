@@ -428,6 +428,7 @@ export function bonusDrink(a){
 export function actionCost(a,targets){
  if(bonusDrink(a)&&(!targets||targets.every(t=>t.actor?.uuid===a.actor.uuid)))return 'bonus';
  const p=activityProfile(a);
+ if(!p.cost&&martialArtsBonus(a))return 'bonus';
  if(p.mageHandControl&&a.actor.items.some(i=>profile(i).legerdemain))return canSpend(a.actor,'bonus')?'bonus':'action';
  if(castsSpell(a)&&a.activation?.type==='action'&&a.actor.effects.some(e=>e.active&&e.getFlag(ID,'recipe')?.quickened))return 'bonus';
  return p.cost??a.activation?.type;
@@ -579,7 +580,7 @@ export function validateElementalUsage(a,usage={}){
  if(extra&&(!rule.upcast&&!rule.directScaling||rule.ki+extra>cap))throw new Error('Для этой дисциплины сейчас можно потратить не более '+cap+' очков ци. Ресурсы не потрачены.');
 }
 
-import {canSpend,slowRule,onTurn,economy} from './state.mjs';
+import {canSpend,slowRule,onTurn,economy,martialArtsBonus} from './state.mjs';
 
 /** Preserve the actual spell effect after a cached/temporary source Item disappears.
  * Feature-only magic and instantaneous outcomes are deliberately not ongoing spells. */
