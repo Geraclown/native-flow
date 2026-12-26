@@ -240,8 +240,26 @@ Hooks.on('deleteCombat',combat=>{
  previousTurns.delete(combat.id);
  if(game.ready&&isGM())enqueue(()=>reconcileEffects()).catch(console.error);
 });
-Hooks.on('preUpdateCombat',c=>previousTurns.set(c.id,{id:c.combatant?.id,key:`${c.round}:${c.turn}`}));
-Hooks.on('updateCombat',(c,changes,options={})=>{if(isGM()&&!options.nativeFlowRestore&&!options.nativeFlowMounted&&('round'in changes||'turn'in changes)){const previous=previousTurns.get(c.id);enqueue(async()=>{await syncCompanions(c);await extraTurns(c);await periodicTurn(c,previous,'end');await areaTurnEvents(c,previous,'end');await expireAtTurn(c,previous);await resetTurn(c);await classTurn(c);await checkpointDemonTurn(c);await periodicTurn(c,null,'start');await areaTurnEvents(c,null,'start');await syncAuras();await syncAreas();});}});
+const turnSnapshot=c=>({id:c.combatant?.id,key:`${c.round}:${c.turn}`});
+Hooks.on('preUpdateCombat',c=>previousTurns.set(c.id,turnSnapshot(c)));
+Hooks.on('updateCombat',(c,changes,options={})=>{
+ if(!('round' in changes||'turn' in changes))return;
+ // preUpdateCombat runs on the initiating client only. The GM also needs
+ // the turn that just ended when a player advances combat from their UI.
+ const p=c.previous,now=turnSnapshot(c);
+ const previous=p?.combatantId&&Number.isInteger(p.round)&&Number.isInteger(p.turn)
+  ?{id:p.combatantId,key:`${p.round}:${p.turn}`}:previousTurns.get(c.id);
+ previousTurns.set(c.id,now);
+ if(!isGM()||options.nativeFlowRestore||options.nativeFlowMounted)return;
+ if(previous?.id===now.id&&previous?.key===now.key)return;
+ enqueue(async()=>{
+  await syncCompanions(c);await extraTurns(c);
+  await periodicTurn(c,previous,'end');await areaTurnEvents(c,previous,'end');
+  await expireAtTurn(c,previous);await resetTurn(c);await classTurn(c);await checkpointDemonTurn(c);
+  await periodicTurn(c,null,'start');await areaTurnEvents(c,null,'start');
+  await syncAuras();await syncAreas();
+ });
+});
 for(const hook of ['dnd5e.postSummon','createToken','createCombatant','updateCombatant'])Hooks.on(hook,()=>{if(game.ready&&isGM())enqueue(async()=>{await syncCompanions();await syncAuras();});});
 handle('class-rest-start',({actor},user)=>enqueue(async()=>{const a=fromUuidSync(actor);if(!a?.testUserPermission(user,'OWNER'))throw Error('Нет доступа к отдыху.');await endWizardEyeAtRest(a);await reconcileEffects();return true;}),{authority:'owner'});
 for(const hook of ['dnd5e.shortRest','dnd5e.longRest'])Hooks.on(hook,actor=>{if(game.ready&&actor.isOwner)rpc(gm(),'class-rest-start',{actor:actor.uuid}).catch(console.error);});
