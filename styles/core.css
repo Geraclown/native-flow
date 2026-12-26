@@ -22,6 +22,8 @@
 
 /* Compact status strip, character inspection and personal responses. */
 #native-flow-panel .nf-use[aria-disabled="true"]{opacity:.48;filter:saturate(.42);cursor:help}
+#native-flow-panel .nf-use.nf-avatar-ready{outline:1px solid #ffdc91;box-shadow:0 0 6px #e9a041ab}
+#native-flow-panel .nf-avatar-ready .nf-slot-mark{color:#ffe2a3;background:#492408}
 #native-flow-panel .nf-use[aria-disabled="true"]:focus-visible,#native-flow-panel .nf-use[aria-disabled="true"]:hover{opacity:.76;outline:1px solid #e4b474}
 #native-flow-panel .nf-effects{display:flex;align-items:center;gap:5px;padding:4px 10px;border-bottom:1px solid #dfbb7929;overflow:auto hidden;flex:none;scrollbar-width:thin;scrollbar-color:#a8794666 transparent;background:#1b0f0b5c}
 #native-flow-panel .nf-effects .nf-fx{flex:none;display:flex;gap:5px;align-items:center;width:auto;height:24px;min-height:0;padding:1px 7px 1px 2px;border:1px solid #b28d5785;background:#20150eaa;color:#f4dfbb;border-radius:4px;font:600 11px/1.2 var(--font-primary);cursor:pointer;white-space:nowrap}

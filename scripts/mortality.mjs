@@ -1,4 +1,4 @@
-import {clone,isRestoring} from './state.mjs';
+import {clone,isRestoring,resolutionHP} from './state.mjs';
 
 /** Ordinary damage and damage at zero use the same rule in 2014 and 2024.
  * Temporary HP absorb excess damage, but do not prevent death-save failures
@@ -18,7 +18,7 @@ export function damageCritical(options={}){
 }
 export async function resolveDamageMortality(actor,context){
  if(isRestoring()||!context)return null;
- const hp=actor.system.attributes.hp,death=actor.system.attributes.death;
+ const hp=resolutionHP(actor),death=actor.system.attributes.death;
  const outcome=damageMortality({...context,remainingHP:hp.value,maxHP:hp.effectiveMax??hp.max,failures:death?.failure??0,dead:actor.statuses.has('dead'),npc:actor.type==='npc',important:!!actor.system.traits.important});
  if(!outcome)return null;
  if(actor.statuses.has('stable'))await actor.toggleStatusEffect('stable',{active:false});

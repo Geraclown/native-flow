@@ -103,7 +103,9 @@ export async function applyEffects(a,tx,targets,{extra,concentration,saved=false
    else if(!data.duration.units&&recipe.seconds)data.duration={value:recipe.seconds,units:'seconds',expiry:'turnStart'};
    // Banishment owns its return/promotion deadline, so native duration deletion
    // must not race the decision to return a creature or leave it on its home plane.
-   if(recipe.banishment)data.duration={value:null,units:'',expiry:null};
+   // The turn handler retires Fangs. A second native expiry can try to update
+   // the embedded effect after it has already been removed.
+   if(recipe.banishment||recipe.unarmedFire&&combatFor(a.actor))data.duration={value:null,units:'',expiry:null};
    const key=`${identifier(effectSource)||effectSource.uuid}:${i}`+(recipe.adeptIce?':ice':'')+(recipe.ebonRotAura?':aura':'');
    data.flags={...data.flags,[ID]:{managed:true,key,spellOrigin:effectSource===a.item?spellEffectOrigin(a):undefined,source:effectSource.uuid,sourceActor:a.actor.uuid,transaction:tx?.id,concentration:concentration?.uuid,recipe,metamagic:clone(a.item.getFlag(ID,'metamagic')),level,started:game.time.worldTime,seconds:recipe.seconds,sourceTurn:game.combat?`${game.combat.round}:${game.combat.turn}`:null},dnd5e:{...data.flags?.dnd5e,dependentOn:concentration?.uuid,scaling:a.item.getFlag('dnd5e','scaling')??0}};
    if(recipe.rage){const recent=actor.getFlag(ID,'rageRecent'),combat=combatFor(actor),qualified=recent&&(combat?recent.combat===combat.id:!recent.combat&&game.time.worldTime-recent.time<=6);data.flags[ID].rageState={ownEnds:0,expiresAfterEnds:combat&&onTurn(actor)?2:1,maintained:!!qualified,lastEnd:null,deadlineTime:game.time.worldTime+12};}
@@ -284,7 +286,7 @@ async function doReconcileEffects(){
    // A combat can be deleted without a final turnEnd. Only expire our
    // short actions for that particular combat, including on reconnect.
    const startCombat=e._source.start?.combat;
-   if(startCombat&&['disengage','dodge'].includes(f.commonAction)&&!game.combats.has(startCombat))return true;
+   if(startCombat&&(f.recipe?.unarmedFire||['disengage','dodge'].includes(f.commonAction))&&!game.combats.has(startCombat))return true;
    if(f.recipe?.rage&&rageMustEnd(actor,{effect:e,...f.recipe}))return true;
    // Foundry/dnd5e expire native timed effects themselves. Deleting on the same
    // clock update races dnd5e's asynchronous _onUpdate deletion. Keep our clock

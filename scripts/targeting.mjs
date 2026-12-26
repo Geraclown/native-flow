@@ -239,12 +239,53 @@ async function pickTokens(activity,candidates=null) {
   });
 }
 
+// dnd5e 5.3.3 has AbilityTemplate, which persists a MeasuredTemplate on
+// confirmation. Foundry 14 can preview the same shapes as Regions without
+// writing anything. The GM still validates range and targets before payment.
+const areaName=a=>a.flags?.[ID]?.independentActivity&&a.name||a.item.name;
+async function pickRegionArea(activity,scene){
+  const t=activity.target.template, grid=scene.grid;
+  const type=CONFIG.DND5E.areaTargetTypes[t.type]?.template??t.type;
+  const size=convertRange(t.size,t.units),width=convertRange(t.width,t.units);
+  const radius=size*grid.size/grid.distance, origin={x:0,y:0,rotation:0};
+  if(!(radius>0&&Number.isFinite(radius)))throw Error('В способности не указан размер области.');
+  let shape;
+  switch(type){
+    case 'circle':shape={...origin,type,radius};break;
+    case 'cone':shape={...origin,type,radius,angle:CONFIG.MeasuredTemplate.defaults.angle};break;
+    case 'rect':case 'rectangle':shape={...origin,type:'rectangle',width:radius,height:radius};break;
+    case 'ray':case 'line':shape={...origin,type:'line',length:radius,width:width>0?width*grid.size/grid.distance:grid.size};break;
+    case 'emanation':shape={type,radius,base:{...origin,type:'token',width:1,height:1,
+      shape:canvas.grid.isHexagonal?CONST.TOKEN_SHAPES.ELLIPSE_1:CONST.TOKEN_SHAPES.RECTANGLE_1}};break;
+    default:throw Error('Неизвестная форма области: '+t.type);
+  }
+  const layer=canvas.activeLayer,count=Number(t.count)||1;
+  const region={name:areaName(activity),color:game.user.color,levels:[canvas.level.id],
+    highlightMode:'coverage',visibility:CONST.REGION_VISIBILITY.ALWAYS,restriction:{enabled:true,type:'move'}};
+  try{
+    const previews=Array.from({length:count},()=>({...region,displayMeasurements:true,
+      shapes:[foundry.utils.deepClone(shape)],'flags.core.MeasuredTemplate':true}));
+    const documents=await canvas.regions.placeRegions(previews,{create:false,attachToToken:type==='emanation',
+      allowRotation:shape.type!=='rectangle'||!game.settings.get('dnd5e','gridAlignedSquareTemplates')});
+    if(canvas.scene!==scene||documents?.length!==count)return null;
+    const shapes=documents.map(doc=>{
+      const data=doc.toObject(),s=data.shapes[0],anchor=scene.tokens.get(data.attachment?.token);
+      if(anchor&&s?.base)Object.assign(s.base,{x:anchor.x,y:anchor.y,width:anchor.width,height:anchor.height,shape:anchor.shape});
+      return s;
+    });
+    if(shapes.some(s=>!s))return null;
+    return [{...region,shapes}];
+  }finally{
+    if(canvas.ready&&canvas.scene===scene&&layer&&canvas.activeLayer!==layer)layer.activate();
+  }
+}
+
 async function pickArea(activity) {
   let regionData;
   const scene = canvas.scene;
-  const el = prompt(`${activity.item.name} — разместите область`);
+  const el = prompt(`${areaName(activity)} — разместите область`);
   const elevation=document.createElement('label');elevation.textContent=`Высота центра (${canvas.scene.grid.units}) `;const input=document.createElement('input');input.type='number';input.step='any';input.value=String(activity.getUsageToken()?.elevation??0);input.style.width='70px';elevation.append(input);el.append(elevation);
-  el.querySelector(".nf-pick-hint").textContent = "Штатный шаблон dnd5e · Esc или ПКМ — отменить";
+  el.querySelector(".nf-pick-hint").textContent = (activity.range.units==='self'?'Начните от своего токена':'Выберите точку на карте')+" · Esc или ПКМ — отменить";
   // Capture native geometry before persistence: cancellation cannot create effects or spend resources.
   const hook = Hooks.on("dnd5e.createMeasuredTemplate", (source, data) => {
     if (source !== activity) return;
@@ -252,7 +293,11 @@ async function pickArea(activity) {
     return false;
   });
   try {
-    await dnd5e.canvas.TemplatePlacement.fromActivity(activity);
+    // A few older feats already store the Foundry shape "emanation".
+    // 6.x only recognises the dnd5e key "radius" for the same shape.
+    if(typeof dnd5e.canvas?.TemplatePlacement?.fromActivity==='function'&&CONFIG.DND5E.areaTargetTypes[activity.target.template.type]?.template){
+      await dnd5e.canvas.TemplatePlacement.fromActivity(activity);
+    }else regionData=await pickRegionArea(activity,scene);
     if (!regionData?.length || canvas.scene !== scene) return null;
     for(const r of regionData){r.flags??={};r.flags[ID]={areaElevation:Number(input.value)};}
     validateAreaRange(activity,regionData);

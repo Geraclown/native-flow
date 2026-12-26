@@ -11,7 +11,15 @@ const applying=new WeakMap();
 const active=()=>game.settings.get(ID,'chatReactions');
 const current=()=>game.messages.contents.findLast(m=>m.getFlag(ID,'core')&&!['undone','error'].includes(m.getFlag(ID,'core').status));
 const expired='Реакция устарела. Бой уже продолжился, ресурсы сохранены.';
-const available=tx=>tx.reactionOffers?.filter(o=>!o.reaction||!tx.actionCosts?.[o.actor]?.reaction)??[];
+// Counterspell requires a caster on this scene. An actor in the directory
+// survives token deletion, so ownership alone cannot validate a saved offer.
+function counterToken(offer){
+ const tokens=canvas.scene?.tokens;
+ const t=offer.sourceTokenId?tokens?.get(offer.sourceTokenId):tokens?.find(t=>t.actor?.uuid===offer.actor);
+ return t?.actor?.uuid===offer.actor?t:null;
+}
+const available=tx=>tx.reactionOffers?.filter(o=>
+ (!o.reaction||!tx.actionCosts?.[o.actor]?.reaction)&&(o.trigger!=='spellCast'||counterToken(o)))??[];
 export const hasReactions=tx=>tx.status==='complete'&&available(tx).length>0;
 export function replaying(tx,key){
  const choice=applying.get(tx)?.offer.key;
@@ -53,11 +61,13 @@ export async function chatChoice(tx,key,actor,title,choices,{trigger,subject,slo
  if(!Object.hasOwn(tx,'responseTurn'))tx.responseTurn=nextResponseTurn();
  tx.reactionOffers??=[];
  const detail=[labels[trigger]??title,subject!==actor.name?subject:null].filter(Boolean).join(' · ');
+ const sourceTokenId=trigger==='spellCast'?counterToken({actor:actor.uuid})?.id:undefined;
+ if(trigger==='spellCast'&&!sourceTokenId)return {selected:null};
  for(const c of choices){
   if(tx.reactionOffers.some(o=>o.actor===actor.uuid&&o.key===key&&o.value===c.id))continue;
   const item=c.id.includes('.')?fromUuidSync(c.id,{strict:false}):null;
   const payments=slots&&item?.type==='spell'?await slots(item,trigger):[];
-  tx.reactionOffers.push({id:foundry.utils.randomID(),key,value:c.id,actor:actor.uuid,trigger,
+  tx.reactionOffers.push({id:foundry.utils.randomID(),key,value:c.id,actor:actor.uuid,trigger,sourceTokenId,
    reaction:c.reaction??true,name:c.name,img:c.img??item?.img??actor.img,detail:[detail,c.detail].filter(Boolean).join(' · '),payments});
  }
  return {selected:null};
@@ -94,7 +104,10 @@ export function registerReactionChat({transaction,apply}){
   if(late&&!live(m,tx,true))return [];
   return available(tx).filter(o=>owns(o,user)&&(!late||!previousRequest(m.id,o.actor))).map(o=>{
    const actor=fromUuidSync(o.actor);
-   return {id:o.id,name:o.name,img:o.img,actor:actor.uuid,detail:[actor.name,o.detail].filter(Boolean).join(' · '),payments:o.payments,late,...responsePreview(tx,o,actor)};
+   const token=user.isGM&&o.trigger==='spellCast'?counterToken(o):null;
+   const alias=token?.name&&token.name!==actor.name?'токен «'+token.name+'»':null;
+   const detail=[actor.name,alias,token?.hidden?'скрытый токен':null,o.detail].filter(Boolean).join(' · ');
+   return {id:o.id,name:o.name,img:o.img,actor:actor.uuid,detail,payments:o.payments,late,...responsePreview(tx,o,actor)};
   });
  },{authority:'owner'});
  handle('reaction-apply',(data,user)=>apply(data,user,false),{authority:'owner'});
@@ -115,6 +128,8 @@ export function registerReactionChat({transaction,apply}){
  }
  Hooks.on('updateCombat',(_,change)=>{if('round'in change||'turn'in change||'active'in change)refresh()});
  Hooks.on('deleteCombat',clear);Hooks.on('canvasTearDown',clear);Hooks.on('updateWorldTime',refresh);
+ Hooks.on('deleteToken',t=>{if(t.parent===canvas.scene)refresh()});
+ Hooks.on('updateToken',(t,d)=>{if(t.parent===canvas.scene&&('hidden' in d||'name' in d||'actorId' in d))refresh()});
  Hooks.on('deleteChatMessage',doc=>{if(doc.getFlag(ID,'core'))refresh()});
  for(const hook of ['createChatMessage','updateChatMessage'])Hooks.on(hook,m=>{if(m.getFlag(ID,'core'))keepLatest()});
  Hooks.on('renderChatMessageHTML',decorate);

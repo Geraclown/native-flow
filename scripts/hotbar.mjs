@@ -1,7 +1,7 @@
 import {panelOnly,modeHint,useNative} from './runtime.mjs';
 import {costHint,explainActivity,explainRules,markIssues} from './inspection.mjs';
 import {effectStrip,bindEffects} from './effect-strip.mjs';
-import {talentKey,talentCost,talentVisible,talentUsable,adeptMeter,breakableEffects} from './talents.mjs';
+import {talentKey,talentCost,talentVisible,talentUsable,adeptMeter,breakableEffects,avatarData,avatarFor,avatarStatus} from './talents.mjs';
 import {ebonVisible} from './ebon-blade.mjs';
 import {sleepingNearby} from './sleep.mjs';
 import { ID, support, escapeHTML as esc } from "./rules.mjs";
@@ -60,13 +60,14 @@ function laterHide(){clearTimeout(timer);timer=setTimeout(hideTip,220);}
 async function showTip(a,slot){
   if(busy||editing||isPicking())return;
   hideTip();const version=tipVersion;
-  const cost=talentCost(a),desc=a.description?.value||a.flags?.[ID]?.talentTip||a.item.system.description?.value||"Описание не заполнено в dnd5e.";
+  const avatar=talentKey(a)==='avatar';
+  const cost=talentCost(a),desc=avatar?avatarData().description.value:a.description?.value||a.flags?.[ID]?.talentTip||a.item.system.description?.value||"Описание не заполнено в dnd5e.";
   const html=await foundry.applications.ux.TextEditor.implementation.enrichHTML(cost?desc.replace(/^(<p>)?(?:\d+ Ци · )?/i,(_,p)=>(p??'')+cost+' Ци · '):desc,{secrets:a.item.isOwner,rollData:a.getRollData(),relativeTo:a.item});
   if(version!==tipVersion||!slot.isConnected)return;
   tip=document.createElement("aside");tip.id="native-flow-tooltip";tip.setAttribute("role","tooltip");
   const disabled=slot.querySelector('button').getAttribute('aria-disabled')==='true';
   const reason=explainActivity(a,disabled,awaitingAction(a.actor)),info=explainRules(a.item);
-  const modeText=panelOnly()?modeHint():info.issues.length?'Частично · '+info.issues.join(' · '):'Механика · '+info.mechanism;
+  const modeText=panelOnly()?modeHint():avatar?'Можно включить и при 0 Ци':info.issues.length?'Частично · '+info.issues.join(' · '):'Механика · '+info.mechanism;
   tip.innerHTML=`<header><img src="${esc(talentKey(a)?a.img:a.item.img||a.img)}" alt=""><div><strong>${esc(label(a))}</strong><small>${esc(activation(a))}</small></div></header>${reason?`<div role="status" class="nf-tip-why ${disabled?'nf-tip-blocked':''}">${esc(reason)}</div>`:""}<div class="nf-tip-stats">${[a.labels?.range,...(a.labels?.damage??[]).map(d=>d.label||d.formula)].filter(Boolean).map(s=>`<span>${esc(s)}</span>`).join("")}</div><div class="nf-tip-description">${html}</div><footer><span>${esc(modeText)}</span><button type="button">Открыть в dnd5e</button>${game.user.isGM&&!panelOnly()?'<button type="button" data-automation>Автоматизация</button>':''}</footer>`;
   // Keep short numeric labels together without preventing long passages from wrapping.
   for (const span of tip.querySelectorAll(".nf-tip-description :is(strong,b)")) {
@@ -214,8 +215,12 @@ function actorActivities(actor) {
   return [...actor.items].filter(readySpell).flatMap(item => {
     if(item.getFlag(ID,'wandSpell')?.defenseStaff)return [];
     const activities = [...(item.system.activities ?? [])];
+    if(!panelOnly()&&item.flags[ID]?.talent==='adept'&&!activities.some(a=>talentKey(a)==='avatar')){
+      const avatar=avatarFor(item);
+      if(avatar)activities.unshift(avatar);
+    }
     if (!activities.length) return [];
-    if(panelOnly())return activities.filter(a=>a.visible!==false&&!a.isRider);
+    if(panelOnly())return activities.filter(a=>a.visible!==false&&!a.isRider&&talentKey(a)!=='avatar');
     const primary = primaryActivity(item);
     return activities.filter(a => ebonVisible(a) && armorerActivityVisible(a) && talentVisible(a) && a.visible !== false &&
       (a.flags?.[ID]?.independentActivity || !primary || a.id === primary.id));
@@ -388,10 +393,11 @@ function renderLibrary(actor, all, visible, layout, pending, conflict, locked) {
     const blocked = unavailable(actor, a, pending, conflict);
     const automatic = !panelOnly()&&support(a).automated;
     const staff=staffCast(a);
-    const mark = staff ? `${staff.charges} зар.` : !panelOnly()&&talentCost(a) ? `${talentCost(a)} Ци` : a.item.type === "spell" ? levels[spellLevel(a)] : automatic ? "" : "↗";
+    const avatar = !panelOnly()&&talentKey(a)==='avatar';
+    const mark = avatar ? avatarStatus(actor).mark : staff ? `${staff.charges} зар.` : !panelOnly()&&talentCost(a) ? `${talentCost(a)} Ци` : a.item.type === "spell" ? levels[spellLevel(a)] : automatic ? "" : "↗";
     const title = chord ? `${name} (${shortcutLabel(chord)})` : name;
     return `<div class="nf-slot" data-activity="${esc(a.uuid)}" data-key="${esc(key)}" draggable="${editing}">
-      <button type="button" class="nf-use nf-${esc(panelCost(a))} ${automatic ? "nf-auto" : "nf-native"}" data-uuid="${esc(a.uuid)}" aria-label="${esc(title)}"
+      <button type="button" class="nf-use nf-${esc(panelCost(a))} ${automatic ? "nf-auto" : "nf-native"}${avatar&&!blocked&&!editing?' nf-avatar-ready':''}" data-uuid="${esc(a.uuid)}" aria-label="${esc(title)}"
         ${editing ? `aria-pressed="${capture === key}" title="${esc(title)}"` : blocked ? 'aria-disabled="true"' : ""}>
         <img src="${esc(staff||talentKey(a)?a.img:a.item.img || a.img)}" draggable="false" alt="">${chord ? `<kbd>${esc(shortcutLabel(chord))}</kbd>` : ""}${mark ? `<span class="nf-slot-mark" aria-hidden="true">${esc(mark)}</span>` : ""}
       </button></div>`;

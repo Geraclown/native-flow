@@ -553,7 +553,9 @@ export function adaptActivity(a,scaling=0){
  }
  if(identifier(a.item)==='unarmed-strike'&&a.type==='attack'&&actor.effects.some(e=>e.active&&e.getFlag(ID,'recipe')?.unarmedFire)){
   patch['system.activities.'+a.id+'.range']={...(a.range.toObject?.()??a.range),override:true,units:'ft',value:String((Number(a.item.system.range?.reach)||5)+10)};
-  const element=actor.effects.find(e=>e.active&&e.getFlag(ID,'recipe')?.unarmedFire)?.getFlag(ID,'recipe')?.fangElement??'fire';
+  // Flurry is not another elemental practice. Keep the underlying Fangs
+  // effect but don't carry the Adept's paid substitution into these blows.
+  const element=economy(actor).flurry>0?'fire':actor.effects.find(e=>e.active&&e.getFlag(ID,'recipe')?.unarmedFire)?.getFlag(ID,'recipe')?.fangElement??'fire';
   if(a.item.type==='weapon')patch['system.damage.base.types']=[element];
   else patch['system.activities.'+a.id+'.damage.parts']=a.damage.parts.map(p=>({...p.toObject(),types:[element]}));
  }
@@ -577,7 +579,7 @@ export function validateElementalUsage(a,usage={}){
  if(extra&&(!rule.upcast&&!rule.directScaling||rule.ki+extra>cap))throw new Error('Для этой дисциплины сейчас можно потратить не более '+cap+' очков ци. Ресурсы не потрачены.');
 }
 
-import {canSpend,slowRule,onTurn} from './state.mjs';
+import {canSpend,slowRule,onTurn,economy} from './state.mjs';
 
 /** Preserve the actual spell effect after a cached/temporary source Item disappears.
  * Feature-only magic and instantaneous outcomes are deliberately not ongoing spells. */
