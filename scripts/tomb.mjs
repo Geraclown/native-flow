@@ -1,6 +1,6 @@
 import {ID} from './rules.mjs';
 import {applyEffects} from './effects.mjs';
-import {isRestoring} from './state.mjs';
+import {isRestoring,resolutionHP} from './state.mjs';
 
 /** Restore only the audited invocation's missing native activity and resource.
  * Existing user activities and configured uses remain untouched. */
@@ -11,9 +11,9 @@ export function adaptLevistus(source,identity){
  if(!s.uses?.max)s.uses={max:'1',spent:0,recovery:[{period:'sr',type:'recoverAll'}]};
 }
 /** The ice absorbs the triggering hit before its drawbacks begin. */
-export async function beginLevistus(activity){
- const actor=activity.actor,amount=10*Number(actor.classes?.warlock?.system.levels??0),before=actor.system.attributes.hp.temp||0;
- await actor.applyDamage([{value:amount,type:'temphp',properties:new Set()}]);
+export async function beginLevistus(activity,applyHP){
+ const actor=activity.actor,amount=10*Number(actor.classes?.warlock?.system.levels??0),before=resolutionHP(actor).temp||0;
+ await applyHP(actor,[{value:amount,type:'temphp',properties:new Set()}]);
  return {activity,owned:amount>before,amount};
 }
 export async function finishLevistus(tx,pending){

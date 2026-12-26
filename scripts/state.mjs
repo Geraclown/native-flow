@@ -191,7 +191,7 @@ export async function settleNativeStatuses(actor){
 }
 let restorationDepth=0;
 export const isRestoring=()=>restorationDepth>0;
-export async function restore(snapshot){
+export async function restore(snapshot,{reactionHP}={}){
  registerNativeRestorationGuards();
  restorationDepth++;
  try{
@@ -203,7 +203,8 @@ export async function restore(snapshot){
   // snapshot. Otherwise budgets, HP grants and nested effect flags survive undo.
   const savedFlags=clone(data.flags??{}),tracking=actor.getFlag(ID,'economyTracking');
   if(tracking){savedFlags[ID]??={};savedFlags[ID].economyTracking=tracking;}
-  const changes=foundry.utils.diffObject({system:actor._source.system,flags:actor._source.flags},{system:data.system,flags:savedFlags},{deletionKeys:true,bidirectional:true});
+  const system=reactionHP?holdReactionHP(actor,data,reactionHP):data.system;
+  const changes=foundry.utils.diffObject({system:actor._source.system,flags:actor._source.flags},{system,flags:savedFlags},{deletionKeys:true,bidirectional:true});
   if(Object.keys(changes).length)await actor.update(changes,{nativeFlowRestore:true,dnd5e:{concentrationCheck:false}});
   if(appearance){const delta=foundry.utils.diffObject(Object.fromEntries(Object.keys(appearance).map(k=>[k,actor._source[k]])),appearance,{deletionKeys:true,bidirectional:true});if(Object.keys(delta).length)await actor.update(delta,{nativeFlowRestore:true});}
   // Remove nested enchantments while their source items still exist. Native
@@ -237,6 +238,77 @@ export async function restore(snapshot){
  await syncManagedSummons({restore:true,restoreOwners:new Set(snapshot.map(s=>s.uuid))});
  await restoreCombatants(snapshot);
 }
+
+// Chat responses replay the paid action. Leave the published HP untouched
+// while running it, including when the new result is a miss or a counterspell.
+// These entries are local to one GM operation, never part of the chat journal.
+const pendingHP=new WeakMap();
+function holdReactionHP(actor,data,batch){
+ const system=data.system,hp=system.attributes?.hp,live=actor._source.system.attributes?.hp;
+ if(!hp||!live||hp.value===live.value&&hp.temp===live.temp)return system;
+ // Replacing an entire body or reapplying a maximum-HP grant is a different
+ // operation from damage. Their existing handlers restore their own HP.
+ if(actor.getFlag(ID,'form')||data.flags?.[ID]?.form||hp.max!==live.max||hp.tempmax!==live.tempmax||
+    data.flags?.[ID]?.hpGrant!==actor.getFlag(ID,'hpGrant'))return system;
+ const saved={value:live.value,temp:live.temp};
+ const entry={saved,value:hp.value,temp:hp.temp??0,extra:{}};
+ batch.set(actor,entry);pendingHP.set(actor,entry);
+ return {...system,attributes:{...system.attributes,hp:{...hp,...saved}}};
+}
+export function resolutionHP(actor){
+ const hp=actor.system.attributes.hp,entry=pendingHP.get(actor);
+ if(!entry)return hp;
+ const value=Math.min(entry.value,hp.effectiveMax??hp.max);
+ return {...hp,value,temp:entry.temp,damage:(hp.effectiveMax??hp.max)-value};
+}
+export function stageReactionHP(actor,damages,options,calculated){
+ const entry=pendingHP.get(actor);
+ if(!entry)return false;
+ // dnd5e has already applied saves, damage types, immunities and resistances.
+ // Resolve its final HP clamp against the running balance, not the old hit.
+ const result=calculated??actor.calculateDamage(damages,options);
+ if(!result)throw Error('Расчёт урона отменён.');
+ const hp=resolutionHP(actor),{amount,temp=0,tempMax=0}=result;
+ const spent=Math.min(hp.temp,Math.max(0,amount));
+ const valueKey='system.attributes.hp.value',tempKey='system.attributes.hp.temp';
+ const changes={
+  [valueKey]:hp.value-Math.clamp(amount-spent,-hp.damage+tempMax,hp.value-tempMax),
+  [tempKey]:Math.max(hp.temp-spent,temp)
+ };
+ if(tempMax)changes['system.attributes.hp.tempmax']=(actor._source.system.attributes.hp.tempmax??0)-tempMax;
+ if(Hooks.call('dnd5e.preApplyDamage',actor,amount,changes,options)===false||
+    Hooks.call('modifyTokenAttribute',{attribute:'attributes.hp',value:amount,isDelta:false,isBar:true},changes)===false)
+   throw Error('Применение урона отменено.');
+ if(!Number.isFinite(changes[valueKey])||!Number.isFinite(changes[tempKey]))throw Error('Не удалось пересчитать хиты.');
+ entry.value=changes[valueKey];entry.temp=changes[tempKey];
+ delete changes[valueKey];delete changes[tempKey];Object.assign(entry.extra,changes);
+ return true;
+}
+export function discardReactionHP(batch){
+ for(const actor of batch.keys())pendingHP.delete(actor);
+ batch.clear();
+}
+export async function commitReactionHP(batch){
+ for(const [actor,entry] of batch){
+  const live=actor._source.system.attributes.hp;
+  if(live.value!==entry.saved.value||live.temp!==entry.saved.temp){
+   const e=Error('Хиты изменились во время пересчёта реакции.');e.nativeFlowConflict=true;throw e;
+  }
+  const next=resolutionHP(actor),changes=entry.extra;
+  if(next.value!==live.value)changes['system.attributes.hp.value']=next.value;
+  if(next.temp!==(live.temp??0))changes['system.attributes.hp.temp']=next.temp;
+  pendingHP.delete(actor);
+  if(Object.keys(changes).length)await actor.update(changes,{nativeFlowReaction:true,dnd5e:{concentrationCheck:false}});
+  else{
+   // restore() reinstated the pre-hit effects. A no-op HP diff will not
+   // trigger the automatic bloodied/downed callbacks a second time.
+   await actor.updateBloodied?.({});
+   if(next.value===0)await actor.updateDowned?.({});
+  }
+  await settleNativeStatuses(actor);
+ }
+ batch.clear();
+}
 export function combatantOnScene(member,scene){
  if(!scene||member.parent.scene&&member.parent.scene.id!==scene.id)return false;
  if(member.sceneId)return member.sceneId===scene.id;
@@ -251,7 +323,7 @@ export function combatFor(actor,token){
 }
 export function companionOwner(actor){const source=actor?.flags.dnd5e?.summon?.origin&&fromUuidSync(actor.flags.dnd5e.summon.origin,{strict:false});return source?.system.identifier==='primal-companion'||beastMasterKind(source)==='primal'?source.actor:null;}
 export const onTurn=(actor,c=combatFor(actor))=>!c||c.combatant?.actor?.uuid===(mountedTurnOwner(actor)?.uuid??companionOwner(actor)?.uuid??actor.uuid);
-const helpless=a=>!a||a.statuses.has('unconscious')||a.statuses.has('dead')||(a.system.attributes.hp.max>0&&a.system.attributes.hp.value<=0);
+const helpless=a=>!a||a.statuses.has('unconscious')||a.statuses.has('dead')||(a.system.attributes.hp.max>0&&resolutionHP(a).value<=0);
 const limited=a=>['incapacitated','stunned','paralyzed','petrified'].some(s=>a.statuses.has(s));
 export function willActive(actor){
  const stamp=actor?.getFlag(ID,'willTurn');if(!stamp||helpless(actor))return false;

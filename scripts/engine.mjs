@@ -1,7 +1,7 @@
 import {carryTurnReset} from './state.mjs';
 import {alignFreshTurn} from './late-response.mjs';
 import {chatChoice,registerReactionChat,beginResponse,finishResponse,authorizeResponse,replaying} from './reaction-chat.mjs';
-import {talentKey,validateTalent,checkTalentCost,payTalent,switchElement,changeDamage,willToLive,tremorGround,offerRebuke,countElements,boltAdvantage} from './talents.mjs';
+import {talentKey,validateTalent,checkTalentCost,payTalent,switchElement,changeDamage,willToLive,tremorGround,offerRebuke,countElements,boltAdvantage,activateAvatar,resolveActivity} from './talents.mjs';
 import {ebon,ebonAction,validateEbon,ebonAfterSave,ebonKill,ebonIgnore,ebonHit,ebonStrike,ebonRiderEffect,ebonSave,bloodGuard,ebonSummon} from './ebon-blade.mjs';
 import {validateBardActivity,prepareBardUsage,superiorRecovery,validateBardGrant,bardicEffect,consumeOptionalDie,optionalD20Effects,optionalD20Failure} from './bard-base.mjs';
 import {hunterFeature,hunterScope,hunterWeaponForShot,hunterVolley,hunterEligible,hunterRedirectTargets,hunterHit,hunterAfterAttack,prepareHunterMulti,resolveHunterMulti,validateHunterActivity} from './hunter-2014.mjs';
@@ -58,7 +58,7 @@ import {restrainingKind,expireUnsupportedWebs,igniteWebs,fireTargetRegion,fireAr
 import {infusionRule,enchantmentScope,prepareEnchantment,enchantmentUsage,applyEnchantment,resolveArtificerUtility,activeInfusions,reconcileInfusions} from './enchantments.mjs';
 import {formState,formStack,applyPolymorph,polymorphLimit,legacyPolymorphImmune,validatePolymorphForm,selectPolymorphForm,preparePolymorphDamage,finishPolymorphDamage,polymorphDamagePending,trackPolymorphTemporaryHP} from './forms.mjs';
 import {rpc,handle,gm,isGM,owner} from './transport.mjs';
-import {guardSnapshot,capture,restore,fingerprint,clone,isRestoring,snapshotActorData,turn,canSpend,spend,incapacitated,activeAction,actors,economy,deleteEffects,combatFor,companionOwner,onTurn,remainingMovement,speed,settleNativeStatuses} from './state.mjs';
+import {resolutionHP,stageReactionHP,commitReactionHP,discardReactionHP,guardSnapshot,capture,restore,fingerprint,clone,isRestoring,snapshotActorData,turn,canSpend,spend,incapacitated,activeAction,actors,economy,deleteEffects,combatFor,companionOwner,onTurn,remainingMovement,speed,settleNativeStatuses} from './state.mjs';
 import {profile,eventProfile,activityProfile,identifier,primaryActivity,projectileCount,adaptActivity,actionCost,mechanicConditions,edition,coverage,recordedActivity,equipped,readySpell,elementalDiscipline,validateElementalUsage,spellLike,magicAction,castsSpell,isWizardSpell} from './library.mjs';
 import {applyEffects,recipes,reconcileEffects,syncAuras,durationSeconds,hasActiveSource,activeRage,rageAllowsCasting,validateRageAction,rageAction,maintainRage,applyBanishment} from './effects.mjs';
 import {pushAway,pullToward,validateTeleportPoint} from './movement.mjs';
@@ -301,7 +301,8 @@ export function conflictWarning(){
 
 export async function useActivity(uuid,options={}){
  if(panelOnly())return useNative(uuid,options);
- let a=fromUuidSync(uuid);if(!a?.actor?.isOwner)throw new Error('Нет доступа к способности.');
+ let a=resolveActivity(uuid);if(!a?.actor?.isOwner)throw new Error('Нет доступа к способности.');
+ if(talentKey(a)==='avatar')options={...options,configure:false,targetUuids:[tokenOf(a.actor)?.uuid].filter(Boolean)};
  checkTalentCost(a);
  const held=readyRelease(a);if(held){validateReadyRelease(a);if(!held.spell&&!held.common)return useActivity(held.source,{...options,readyRelease:a.item.uuid,activationOverride:'reaction'});options={...options,readyRelease:a.item.uuid,activationOverride:'reaction',usageConfig:readyUsage(a,options.usageConfig??{})};if(held.common==='hide'){const config=options.readyHide??await hideOptions(a.actor);if(config===false)return {cancelled:true};options.readyHide=config;}}
  validateReady(a,options.ready);
@@ -401,7 +402,7 @@ async function settleStatusScope(scope){
 async function run(data,user){
  await Promise.all(actors().map(settleNativeStatuses));
  await reconcileEffects();await syncAuras();await syncAreas();
- let a=fromUuidSync(data.activity);if(!a?.actor?.testUserPermission(user,'OWNER'))throw new Error('Нет прав на применение.');
+ let a=resolveActivity(data.activity);if(!a?.actor?.testUserPermission(user,'OWNER'))throw new Error('Нет прав на применение.');
  if(identifier(a.item)==='infuse-item')throw new Error('Выберите известную инфузию в панели.');
  if(managedSummonHarmless(a.actor)&&(a.type==='attack'||spellLike(a))&&!canFamiliarAttack(a))throw new Error('Этот магический объект не может атаковать или творить заклинания.');
  if(a.item.getFlag(ID,'formStored')||formState(a.actor)&&spellLike(a))throw new Error('В этой форме нельзя творить заклинания или использовать прежние способности.');
@@ -623,7 +624,7 @@ async function available(actor,trigger,a,target,attack,tx){
   if(p.requiresEffect&&!actor.effects.some(e=>e.active&&identifier(fromUuidSync(e.getFlag(ID,'source')??e.origin??'',{strict:false})??{system:{}})===p.requiresEffect))continue;
   if(p.ownTurn&&combatFor(actor)?.combatant?.actor?.uuid!==actor.uuid)continue;
   if(p.grapple&&!canGrapple(actor,target))continue;
-  if(p.woundedTarget&&target.actor.system.attributes.hp.value>=target.actor.system.attributes.hp.max)continue;
+  if(p.woundedTarget&&resolutionHP(target.actor).value>=target.actor.system.attributes.hp.max)continue;
   if(p.cancelAdvantage&&!!attack?.options?.advantage===!!attack?.options?.disadvantage)continue;
   const source=tokenOf(actor),attacker=tokenOf(a.actor);
   if(p.attackerRange&&(!source||!attacker||distanceAt(source,attacker)>convertRange(p.attackerRange)))continue;
@@ -842,7 +843,7 @@ async function incoming(tx,key,a,target,attack,trigger,damage=[]){
   if(p.effect)await applyEffects(used.activity,tx,[defender],{concentration:used.concentration,extra:p.effect.absorb?{types:[...new Set(damage.map(d=>d.type).filter(t=>(p.allDamageTypes||p.damageTypes?.includes(t))))]}:undefined});
   if(p.reduction||p.slotReduction){const formula=p.slotReduction?String(used.slotLevel*p.slotReduction):used.freeDie?p.reduction.replaceAll('@scale.battle-master.superiority-dice',used.freeDie):p.reduction;const rs=await roll(tx,`damage:${key}:reduction:${item.id}`,{actor:defender.uuid,kind:'formula',formula,rollData:item.getRollData(),label:item.name});response.reduction+=Math.max(0,rs[0].total);if(p.monkDeflect)response.deflection={source:item.uuid,reduction:Math.max(0,rs[0].total)};}
   if(p.projectedWard){const ward=defender.getFlag(ID,'arcaneWard'),amount=Math.min(ward.value,Math.max(0,wardDamageTotal(damage)-response.wardAbsorbed));await defender.setFlag(ID,'arcaneWard',{...ward,value:ward.value-amount});response.wardAbsorbed+=amount;tx.results.push({name:defender.name,outcome:'Проекция оберега',absorbed:amount,target:target.name});}
-  if(p.tomb)response.tomb=await beginLevistus(used.activity);
+  if(p.tomb)response.tomb=await beginLevistus(used.activity,applyHP);
   if(p.halve)response.multiplier*=.5;
   if(p.forceMiss)response.forceMiss=true;
   if(p.attackPenalty){const rs=await roll(tx,`attackBonus:${key}:${item.id}`,{actor:defender.uuid,kind:'formula',formula:p.attackPenalty,rollData:item.getRollData(),label:item.name});attack.total-=rs[0].total;attack.formula+=` - ${rs[0].total}`;}
@@ -892,7 +893,7 @@ async function smiteEffects(tx,key,target,{activity:a,concentration,power}){
  await ebonRiderEffect(tx,key,a,target,power,{roll,applyDamage,tokenOf,distanceAt});
  const p=profile(a.item);
  if(p.banishment){
-  if(target.actor.system.attributes.hp.value>50)return;
+  if(resolutionHP(target.actor).value>50)return;
   if(edition(a.item)==='2024'){
    const save=a.item.system.activities.find(s=>s.type==='save'),dc=save?.save.dc.value??a.actor.system.attributes.spell.dc;
    const meta=await metamagicSave(a,target),options=saveOptions(save??a,target,'cha');if(meta.automatic){tx.results.push({name:target.name,token:target.uuid,outcome:'save',automaticSave:true});return;}if(meta.disadvantage)options.disadvantage=true;
@@ -980,7 +981,7 @@ async function bonusDamage(tx,key,a,target,attack,baseType,baseProperties=new Se
   const choiceKey=`hit:${key}:${item.id}`;
   if(profile(item).steelJolt){extras.push(...await resolveArcaneJolt(tx,choiceKey,item,a,target,attack,{choose:chooseAbility,invoke,roll,applyDamage}));continue;}
   const used=await invoke(tx,item,choiceKey,'hit');if(!used)break;markManeuver(tx,item,attack);let rider=used.activity;
-  if(identifier(item)==='fangs-of-the-fire-snake')rider=changeDamage(rider,recipes(a.actor).find(r=>r.unarmedFire)?.fangElement);
+  if(!tx.flurryAttack&&identifier(item)==='fangs-of-the-fire-snake')rider=changeDamage(rider,recipes(a.actor).find(r=>r.unarmedFire)?.fangElement);
   if(profile(item).pactSmite&&['tiny','sm','med','lg','huge'].includes(target.actor.system.traits.size)){const topple=await chooseAbility(tx,`pact-smite-prone:${key}`,a.actor,'Мистическая кара · сбить с ног',[{id:'prone',name:'Сбить цель с ног',img:item.img}]);if(topple)attack.pactSmiteProne=true;}
   if(profile(item).smite){extras.push(...await smiteDamage(tx,`damage:${key}:rider:${item.id}`,rider,target,attack,used.concentration));continue;}
   if(profile(item).grapple){
@@ -1019,7 +1020,8 @@ async function bonusDamage(tx,key,a,target,attack,baseType,baseProperties=new Se
 // dnd5e starts bloodied/downed status writes during applyDamage, but may
 // resolve before those writes finish. A follow-up roll (e.g. Vampiric Blood)
 // must take its guarded snapshot after this same HP transition has settled.
-async function applyHP(actor,damages,options){
+async function applyHP(actor,damages,options={},calculated){
+ if(stageReactionHP(actor,damages,options,calculated))return;
  await actor.applyDamage(damages,options);
  await settleNativeStatuses(actor);
 }
@@ -1028,7 +1030,7 @@ async function applyDamage(tx,key,a,target,damages,{multiplier=1,attack,fall,ign
  if(deadActor(target.actor)&&!targetPolicy(a).corpse)return {applied:0,temp:0,calculated:0,skipped:true};
  ignore=ebonIgnore(a,ignore);
  const vampire=recipes(target.actor).find(r=>r.ebonVampire);
- if(vampire&&damages.some(d=>d.type==='healing'&&d.value>0)&&target.actor.system.attributes.hp.value<target.actor.system.attributes.hp.effectiveMax){
+ if(vampire&&damages.some(d=>d.type==='healing'&&d.value>0)&&resolutionHP(target.actor).value<target.actor.system.attributes.hp.effectiveMax){
   const [bonus]=await roll(tx,key+':vampire:'+target.id,{actor:target.actor.uuid,kind:'formula',formula:vampire.ebonVampire+'d6',label:'Кровь вампира'});
   damages=[...damages,{value:bonus.total,type:'healing',properties:new Set()}];
  }
@@ -1042,7 +1044,7 @@ async function applyDamage(tx,key,a,target,damages,{multiplier=1,attack,fall,ign
  const response=wouldTake?.amount>0?await incoming(tx,`incomingDamage:${key}:${target.id}`,a,target,attack,'incomingDamage',damages):{multiplier:1,reduction:0};multiplier*=response.multiplier;
  if(response.deflection)response.deflection.rawDamage=damages.filter(d=>CONFIG.DND5E.damageTypes[d.type]).reduce((n,d)=>n+d.value,0);
  let reduction=response.reduction+(attack&&wouldTake?.amount>0?await bloodGuard(tx,key,a,target,{choose:chooseAbility,visible,actionSpent,distanceAt,recordAction}):0);damages=damages.map(d=>{if(!CONFIG.DND5E.damageTypes[d.type]||!reduction)return d;const subtract=Math.min(d.value,reduction);reduction-=subtract;return {...d,value:d.value-subtract};});
- const before=clone(target.actor.system.attributes.hp),retaliations=recipes(target.actor).filter(r=>r.retaliation&&(!r.retaliation.requiresTemp||before.temp>0)&&(!r.retaliation.melee||a.getActionType?.()==='mwak'));
+ const before=clone(resolutionHP(target.actor)),retaliations=recipes(target.actor).filter(r=>r.retaliation&&(!r.retaliation.requiresTemp||before.temp>0)&&(!r.retaliation.melee||a.getActionType?.()==='mwak'));
  const damageOptions={multiplier,ignore,nativeFlowFamiliarResistance:familiarResisted,nativeFlowSource:a.uuid,nativeFlowMortalityManaged:true,nativeFlowCritical:!!attack?.critical};
  const calculated=target.actor.calculateDamage(damages,damageOptions);if(calculated===false)throw new Error('Расчёт урона отменён.');
  const ward=target.actor.getFlag(ID,'arcaneWard');let absorbed=ward?.active&&wizardCombatKind(wizardWardFeature(target.actor))?.edition!=='2014'?Math.min(ward.value,Math.max(0,calculated.amount)):0,actualDamage=Math.max(0,calculated.amount-absorbed);
@@ -1051,19 +1053,19 @@ async function applyDamage(tx,key,a,target,damages,{multiplier=1,attack,fall,ign
  let survival;
  if(before.value>0&&actualDamage>=(before.value+(before.temp||0))&&actualDamage-(before.temp||0)-before.value<(before.effectiveMax??before.max))survival=(await incoming(tx,`zeroHP:${key}:${target.id}`,a,target,attack,'zeroHP',damages)).survival;
  const floorHook=survival||absorbed||formState(target.actor)?Hooks.on('dnd5e.preApplyDamage',(actor,_amount,updates,options)=>{if(actor.uuid!==target.actor.uuid||options!==damageOptions)return;if(absorbed){updates['system.attributes.hp.temp']=Math.max(0,(before.temp||0)-actualDamage);updates['system.attributes.hp.value']=Math.max(0,before.value-Math.max(0,actualDamage-(before.temp||0)));}if(survival)updates['system.attributes.hp.value']=Math.max(1,updates['system.attributes.hp.value']);preparePolymorphDamage(actor,actualDamage,updates,options);}):null;
- try{await applyHP(target.actor,damages,damageOptions);}finally{if(floorHook!==null)Hooks.off('dnd5e.preApplyDamage',floorHook);}
+ try{await applyHP(target.actor,damages,damageOptions,calculated);}finally{if(floorHook!==null)Hooks.off('dnd5e.preApplyDamage',floorHook);}
  if(damageOptions.nativeFlowDamageApplied===false)throw new Error('Применение урона отменено. Действие будет восстановлено.');
  const transformedDamage=await finishPolymorphDamage(target.actor,damageOptions);
  await finishLevistus(tx,response.tomb);
  const mortality=await resolveDamageMortality(target.actor,{...(transformedDamage?.mortality??{before,amount:actualDamage}),critical:!!attack?.critical});
  if(target.getFlag(ID,'stonePanel'))await recordStonePanelDamage(target);
- const after=target.actor.system.attributes.hp,applied=transformedDamage?.applied??((before.value-after.value)+Math.max(0,before.temp-after.temp)),temp=transformedDamage?.temp??(after.temp-before.temp);
+ const after=resolutionHP(target.actor),applied=transformedDamage?.applied??((before.value-after.value)+Math.max(0,before.temp-after.temp)),temp=transformedDamage?.temp??(after.temp-before.temp);
  await ebonKill(a,before.value,after.value);
  if(after.value>before.value)await steedLifeBond(a,target,before);
  if(actualDamage>0)await maintainRage(target.actor,'damage');
  if(fall&&actualDamage>0)await applyInfusionStatus(tx,target.actor,'prone');
  let recovered=0;
- if(survival&&activityProfile(survival).preventZero!=='floor'){const rs=await roll(tx,`damage:${key}:survival`,{...specFor(survival,'damage'),label:survival.item.name}),healing=Math.max(0,rs.reduce((n,r)=>n+r.total,0)-1),hp=target.actor.system.attributes.hp.value;await applyHP(target.actor,[{value:healing,type:'healing',properties:new Set()}]);recovered=target.actor.system.attributes.hp.value-hp;}
+ if(survival&&activityProfile(survival).preventZero!=='floor'){const rs=await roll(tx,`damage:${key}:survival`,{...specFor(survival,'damage'),label:survival.item.name}),healing=Math.max(0,rs.reduce((n,r)=>n+r.total,0)-1),hp=resolutionHP(target.actor).value;await applyHP(target.actor,[{value:healing,type:'healing',properties:new Set()}]);recovered=resolutionHP(target.actor).value-hp;}
  if(calculated.amount>0&&target.actor.items.some(i=>equipped(i)&&profile(i).displacement))await target.actor.setFlag(ID,'displacementSuppressed',{combat:combatFor(target.actor)?.id,started:game.time.worldTime});
  if(actualDamage>0)await deleteEffects(target.actor,recipes(target.actor).filter(r=>r.endOnDamage).map(r=>r.effect.id));
  const concentrationImmune=[...target.actor.concentration?.effects??[]].every(e=>{const source=fromUuidSync(e.system.origin?.activity??e.origin??'',{strict:false});return source&&target.actor.items.some(i=>profile(i).concentrationDamageImmune===identifier(source.item??source));});
@@ -1148,7 +1150,7 @@ async function linkedFeatures(tx,a,targets){
   if(variants.length){const selected=await chooseAbility(tx,'rage-animal',actor,'Ярость дикой природы',variants.map(v=>({id:v.uuid,name:v.name,img:v.img||feature.img}))),variant=variants.find(v=>v.uuid===selected);if(variant){await stage(tx,variant,[self],'rage-animal');if(activityProfile(variant).grant){const budget=economy(actor);budget.dash=(budget.dash??0)+1;await actor.setFlag(ID,'budget',budget);await actor.createEmbeddedDocuments('ActiveEffect',[{name:'Отход · Орёл',type:'base',system:{changes:[]},start:ActiveEffect.implementation.getEffectStart(),duration:{value:6,units:'seconds',expiry:'turnEnd'},flags:{[ID]:{managed:true,commonAction:'disengage',sourceActor:actor.uuid,sourceTurn:`${game.combat?.round}:${game.combat?.turn}`,recipe:{expiry:'sourceEnd',seconds:6}}}}]);}}}
  }
  if(a.item.type==='spell'&&spellLevel(a)>0&&tx.usage?.consume!==false&&tx.usage?.consume?.spellSlot!==false&&actor.items.some(i=>profile(i).passive==='selfHealing')&&tx.results.some(r=>r.applied<0&&targets.some(t=>t.uuid===r.token&&t.actor.uuid!==actor.uuid))){
-  const hp=actor.system.attributes.hp.value;await applyHP(actor,[{value:2+spellLevel(a),type:'healing',properties:new Set()}]);tx.results.push({name:actor.name,outcome:'effect',applied:hp-actor.system.attributes.hp.value});
+  const hp=resolutionHP(actor).value;await applyHP(actor,[{value:2+spellLevel(a),type:'healing',properties:new Set()}]);tx.results.push({name:actor.name,outcome:'effect',applied:hp-resolutionHP(actor).value});
  }
 }
 async function healingRider(tx,a,target,key){
@@ -1361,7 +1363,7 @@ async function stage(tx,a,targets,key,concentration){
   if(a.type==='save'&&a.damage.onSave==='half'&&!incapacitated(target.actor)&&(a.item.type==='spell'||a.item.system.properties?.has('mgc')||a.flags?.[ID]?.magical)&&(recipes(target.actor).some(r=>r.spellEvasion)||target.actor.effects.some(e=>e.active&&e.getFlag(ID,'aura')?.ebonCircle)))multiplier=outcome.outcome==='save'?0:.5;
   if((outcome.metamagicNoDamage||outcome.sculpted)&&a.damage?.onSave==='half')multiplier=0;
   let appliedDamage=await everLivingHealing(tx,key,a,target,damages,healingSpec,{roll,multiplier:p.healingMultiplier??1});
-  if(p.healingCap){const hp=target.actor.system.attributes.hp,amount=Math.min(pool,Math.max(0,Math.floor(hp.max*p.healingCap)-hp.value));pool-=amount;appliedDamage=[{value:amount,type:'healing',properties:new Set()}];}
+  if(p.healingCap){const hp=target.actor.system.attributes.hp,amount=Math.min(pool,Math.max(0,Math.floor(hp.max*p.healingCap)-resolutionHP(target.actor).value));pool-=amount;appliedDamage=[{value:amount,type:'healing',properties:new Set()}];}
   if(appliedDamage.length){
    if(appliedDamage.every(d=>d.type==='healing'))outcome.healing=true;
    Object.assign(outcome,await applyDamage(tx,key,a,target,appliedDamage,{multiplier,attack:outcome.potentCantrip?null:attack}));
@@ -1524,7 +1526,7 @@ async function resolveCore(tx){
  if(p.rageAction){await rageAction(a.actor,p.rageAction);tx.results.push({name:a.actor.name,outcome:p.rageAction==='extend-rage'?'Ярость продлена':'Ярость завершена'});return;}
  if(!p.area)await resolveSpellTheft(tx,a,targets);
  await castFeatures(tx,a,tx.usage,'main');
- if(await willToLive(tx,a))return;
+ if(await willToLive(tx,a)||await activateAvatar(tx,a))return;
  await tremorGround(tx,a,chooseAbility);
  if(ebon(a.item)&&await ebonAction(tx,a,targets,concentration,{choose:chooseAbility,roll,applyDamage,tokenOf,optionalBonus,saveOptions}))return;
  if(await resolveDispel(tx,a,targets,{roll,optionalBonus}))return;
@@ -1857,9 +1859,10 @@ async function doCorrect({messageId,key},user,response=null,approvedLate=false){
    }
   tx.actionCosts={};tx.requests=[];tx.usedRolls={};tx.rollOverrides={};
  }else tx.reactionOffers=[];
+ const reactionHP=new Map();
  executing++;
  try{
-  await restoreRogueWorld(tx);await restore(key==='undo'?tx.before:tx.paid);await reconcileMounts();await syncAreas();
+  await restoreRogueWorld(tx);await restore(key==='undo'?tx.before:tx.paid,offer?{reactionHP}:{});await reconcileMounts();await syncAreas();
   if(key==='undo'){await restoreNativeDeath(tx);await syncCheckBonus(tx,true);tx.status='undone';await persist(tx);return {status:'undone'};}
   if(!offer){
    if(tx.periodic)throw new Error('Для продолжительного эффекта пока доступна отмена события целиком.');
@@ -1888,11 +1891,12 @@ async function doCorrect({messageId,key},user,response=null,approvedLate=false){
   await settleMountedStatus(tx,mountedApi());await drainAreaEvents(tx);
   for(const k of Object.keys(tx.rolls))if(!tx.usedRolls[k])delete tx.rolls[k];
   if(offer){finishResponse(tx);tx.manual=data.manual;tx.manualDamage=data.manualDamage??data.manual;if(approvedLate)tx.reactionOffers=[]}
+  await commitReactionHP(reactionHP);
   await syncCheckBonus(tx);await reconcileEffects();await syncAuras();await syncAreas();
   tx.turn=turn();await resolveDemonRelease(tx,{roll});await settleStatusScope(tx.scope);
   tx.after=capture(tx.scope);tx.status='complete';await persist(tx);
   return offer?{status:'complete'}:{messageId,status:tx.status,results:tx.results,rolls:tx.rolls};
- }catch(e){if(e.nativeFlowConflict){await interrupt(tx,e,data);}else{await restoreRogueWorld(data,true);await restore(data.after??data.checkpoint);await syncAreas();await persist({...data,message});}throw e;}finally{executing--;}
+ }catch(e){discardReactionHP(reactionHP);if(e.nativeFlowConflict){await interrupt(tx,e,data);}else{await restoreRogueWorld(data,true);await restore(data.after??data.checkpoint);await syncAreas();await persist({...data,message});}throw e;}finally{executing--;}
 }
 async function resolveNativeFallDamage(tx){
  tx.results=clone(tx.fall.movementResults??[]);tx.usedRolls=Object.fromEntries((tx.fall.movementRolls??[]).map(k=>[k,true]));tx.rollOverrides={};

@@ -8,6 +8,29 @@ const names={fire:'Огонь',cold:'Холод',thunder:'Звук',force:'Си�
 const icons={fire:'fire/flame-burning-fist-strike',cold:'water/barrier-ice-crystal-wall-jagged-blue',thunder:'lightning/bolt-strike-clouds-blue',force:'earth/strike-fist-stone-light'};
 const types=Object.keys(names);
 export const talentKey=a=>a?.flags?.[ID]?.talentAction;
+// A panel activity on the owned feat. Older copies get the same self-only
+// action in memory, without writing a migration into player characters.
+const avatarId='nfAvatar00000000';
+export function avatarData(){
+ return {_id:avatarId,type:'utility',name:'Аватар стихий',sort:-1000,
+  img:'icons/magic/symbols/elements-air-earth-fire-water.webp',
+  activation:{type:'special'},duration:{units:'inst'},range:{units:'self'},
+  target:{affects:{type:'self',count:'1'}},consumption:{spellSlot:false,targets:[]},
+  description:{value:'<p>Соберите четыре стихии за бой и нажмите эту кнопку. Вы полностью восстановите Ци и получите полёт 60 футов и четыре заклинания, пока остаётся Ци.</p><p>Один раз за бой. Не расходует действие, бонусное действие или реакцию.</p>'},
+  flags:{[ID]:{independentActivity:true,talentAction:'avatar',monkSpell:0}}};
+}
+export function avatarFor(item){
+ if(item?.flags?.[ID]?.talent!=='adept'||!item.actor||feature(item.actor)?.id!==item.id)return;
+ return item.system.activities.get(avatarId)??item.clone({['system.activities.'+avatarId]:avatarData()},{keepId:true}).system.activities.get(avatarId);
+}
+export function resolveActivity(uuid){
+ if(typeof uuid==='string'&&uuid.endsWith('.'+avatarId)){
+  const item=fromUuidSync(uuid.split('.').slice(0,-2).join('.'),{strict:false});
+  const activity=avatarFor(item);
+  if(activity?.uuid===uuid)return activity;
+ }
+ return fromUuidSync(uuid);
+}
 // The talent stores the spell level on each activity, including on copies
 // imported before the cost changed. The follow-up bolt has no spell level.
 export function talentCost(a){
@@ -25,27 +48,44 @@ const progress=(actor,c)=>{
  const prev=actor.getFlag(ID,'adeptProgress');
  return prev?.combat===c?.id&&c?prev:{combat:c?.id,hit:[],used:false};
 };
+export function avatarStatus(actor){
+ const c=combatFor(actor),p=progress(actor,c),missing=types.filter(t=>!p.hit.includes(t));
+ const mark=(types.length-missing.length)+'/4';
+ if(aura(actor))return {mark:'✓',reason:'Аватар стихий уже активен.'};
+ if(!feature(actor)||!(ki(actor)?.system.uses.max>0))return {mark,reason:'Нужны «Адепт стихий» и запас Ци на листе.'};
+ if(!c)return {mark,reason:'Включите монаха в бой, чтобы собирать стихии.'};
+ if(p.used)return {mark:'—',reason:'Аватар стихий уже использован в этом бою.'};
+ if(missing.length)return {mark,reason:'Осталось нанести · '+missing.map(t=>names[t]).join(', ')};
+ return {mark,reason:''};
+}
 export function adeptMeter(actor){
  if(!feature(actor))return;
  const combat=combatFor(actor),p=progress(actor,combat);
- if(awakened(actor))return {label:'Адепт · полёт',title:'Полёт 60 футов. Расход Ци равен кругу заклинания.',uses:{meter:'60 фт'}};
+ if(awakened(actor))return {label:'Аватар · полёт',title:'Полёт 60 футов. Расход Ци равен кругу заклинания.',uses:{meter:'60 фт'}};
  if(!combat)return;
- const missing=types.filter(t=>!p.hit.includes(t)).map(t=>names[t]);
- return {label:p.used?'Адепт · использовано':'Стихии',title:p.used?'Следующая активация в новом бою':'Осталось нанести · '+missing.join(', '),uses:{value:p.hit.length,max:4}};
+ const {reason}=avatarStatus(actor);
+ return {label:p.used?'Аватар · использовано':reason?'Стихии':'Аватар готов',title:reason||'Нажмите «Аватар стихий» в умениях',uses:{value:p.hit.length,max:4}};
 }
 export function talentVisible(a){
  const k=talentKey(a);
  if(!k||k==='will')return true;
+ if(k==='avatar')return feature(a.actor)?.id===a.item.id;
  if(k==='bolt')return !!storm(a.actor);
  return awakened(a.actor);
 }
 export function talentUsable(a){
  const k=talentKey(a);
  if(k==='will')return canWill(a.actor);
+ if(k==='avatar')return talentVisible(a)&&!avatarStatus(a.actor).reason;
  if(k==='rebuke')return false;
  return talentVisible(a)&&(!talentCost(a)||ki(a.actor)?.system.uses.value>=talentCost(a));
 }
 export function checkTalentCost(a){
+ if(talentKey(a)==='avatar'){
+  const {reason}=avatarStatus(a.actor);
+  if(reason||!talentVisible(a))throw Error(reason||'Нужно умение «Адепт стихий».');
+  return;
+ }
  const cost=talentCost(a);
  if(!cost)return;
  if(!awakened(a.actor))throw Error('Адепт стихий не активен.');
@@ -130,24 +170,33 @@ function flightBase(actor){
  return Math.max(0,convertRange(60,'ft')/convertRange(1,m.units??'ft')-bonus);
 }
 export async function countElements(tx,a,target,calculated,amount){
- const actor=a?.actor;if(!actor||!(amount>0)||actor.uuid===target.actor.uuid)return;
+ const actor=a?.actor;if(!actor||tx.flurryAttack||!(amount>0)||actor.uuid===target.actor.uuid)return;
  const feat=feature(actor);if(!feat)return;
  const c=combatFor(actor);if(!c)return;
  const p=progress(actor,c);
  if(p.used||awakened(actor))return;
  const now=types.filter(t=>!p.hit.includes(t)&&calculated.some(d=>d.type===t&&d.value>0));
  if(!now.length)return;
- const hit=[...p.hit,...now],pool=ki(actor),unlock=hit.length===4&&pool?.system.uses.max>0;
- await actor.setFlag(ID,'adeptProgress',{combat:c.id,hit,used:!!unlock});
- tx.results.push({name:actor.name,outcome:'Стихии · '+hit.length+'/4 · '+now.map(t=>names[t]).join(', ')});
- if(!unlock)return;
+ const hit=[...p.hit,...now];
+ await actor.setFlag(ID,'adeptProgress',{combat:c.id,hit,used:false});
+ tx.results.push({name:actor.name,outcome:'Стихии · '+hit.length+'/4 · '+now.map(t=>names[t]).join(', ')+(hit.length===4?' · Аватар готов в умениях':'')});
+}
+export async function activateAvatar(tx,a){
+ if(talentKey(a)!=='avatar')return false;
+ // Recheck after the GM queue, including when the last point of Ki was spent
+ // on the fourth element. Recovery is part of this card's undo snapshot.
+ checkTalentCost(a);
+ const actor=a.actor,c=combatFor(actor),feat=feature(actor),pool=ki(actor);
+ await actor.setFlag(ID,'adeptProgress',{...progress(actor,c),used:true});
  await pool.update({'system.uses.spent':0});
- await actor.createEmbeddedDocuments('ActiveEffect',[{
-  name:'Адепт стихий · полёт 60 футов',type:'base',img:feat.img,transfer:false,origin:feat.uuid,
+ const [effect]=await actor.createEmbeddedDocuments('ActiveEffect',[{
+  name:'Аватар стихий · полёт 60 футов',type:'base',img:a.img,transfer:false,origin:feat.uuid,
   system:{changes:[{_id:foundry.utils.randomID(),key:'system.attributes.movement.fly',type:'upgrade',value:String(flightBase(actor))}]},
   flags:{[ID]:{adeptFlight:true,source:feat.uuid}}
  }]);
- tx.results.push({name:actor.name,outcome:'Адепт стихий · Ци восстановлена · полёт 60 футов'});
+ if(!effect?.active||!awakened(actor))throw Error('Не удалось войти в Аватар стихий.');
+ tx.results.push({name:actor.name,outcome:'Ци восстановлена · полёт 60 футов · открыты 4 заклинания'});
+ return true;
 }
 export function talentHooks(isGM,enqueue){
  const reconcile=item=>{
