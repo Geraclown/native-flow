@@ -49,7 +49,8 @@ const prefs=()=>({...defaults,...game.settings.get(ID,"panelLayout")});
 const save=patch=>game.settings.set(ID,"panelLayout",{...prefs(),...patch});
 const label=a=>talentKey(a)?a.name:a.item.system.activities.size===1?resourceLabel(a.item):`${resourceLabel(a.item)} · ${a.name}`;
 const panelCost=a=>panelOnly()?a.activation?.type:actionCost(a);
-const activation=a=>!panelOnly()&&bonusDrink(a)?"Бонусное действие, если пить самому":a.labels?.activation||game.i18n.localize(CONFIG.DND5E.activityActivationTypes[a.activation.type]?.label??"Особое");
+const bonusStrike=(a,cost)=>cost==="bonus"&&a.activation?.type==="action"&&identifier(a.item)==="unarmed-strike";
+const activation=a=>bonusStrike(a,panelCost(a))?"Бонусное действие · Боевые искусства · без затрат Ци":!panelOnly()&&bonusDrink(a)?"Бонусное действие, если пить самому":a.labels?.activation||game.i18n.localize(CONFIG.DND5E.activityActivationTypes[a.activation.type]?.label??"Особое");
 
 function selectedActor(){
   const ts=canvas.tokens?.controlled??[];
@@ -232,7 +233,7 @@ function usable(actor, activity) {
   if(talentKey(activity)==='will')return talentUsable(activity);
   if(!talentUsable(activity))return false;
   const options = {
-    attack: !!mechanism(activity.item).replaceAttack || (activity.type === "attack" && activity.item.type === "weapon"),
+    attack: !!mechanism(activity.item).replaceAttack || (activity.type === "attack" && (activity.item.type === "weapon" || identifier(activity.item)==="unarmed-strike")),
     unarmed: identifier(activity.item) === "unarmed-strike", weapon: activity.item, activity, magic: magicAction(activity)
   };
   return activity.canUse && (canSpend(actor,panelCost(activity),options) ||
@@ -394,10 +395,11 @@ function renderLibrary(actor, all, visible, layout, pending, conflict, locked) {
     const automatic = !panelOnly()&&support(a).automated;
     const staff=staffCast(a);
     const avatar = !panelOnly()&&talentKey(a)==='avatar';
-    const mark = avatar ? avatarStatus(actor).mark : staff ? `${staff.charges} зар.` : !panelOnly()&&talentCost(a) ? `${talentCost(a)} Ци` : a.item.type === "spell" ? levels[spellLevel(a)] : automatic ? "" : "↗";
+    const cost = panelCost(a);
+    const mark = bonusStrike(a,cost) ? "Б" : avatar ? avatarStatus(actor).mark : staff ? `${staff.charges} зар.` : !panelOnly()&&talentCost(a) ? `${talentCost(a)} Ци` : a.item.type === "spell" ? levels[spellLevel(a)] : automatic ? "" : "↗";
     const title = chord ? `${name} (${shortcutLabel(chord)})` : name;
     return `<div class="nf-slot" data-activity="${esc(a.uuid)}" data-key="${esc(key)}" draggable="${editing}">
-      <button type="button" class="nf-use nf-${esc(panelCost(a))} ${automatic ? "nf-auto" : "nf-native"}${avatar&&!blocked&&!editing?' nf-avatar-ready':''}" data-uuid="${esc(a.uuid)}" aria-label="${esc(title)}"
+      <button type="button" class="nf-use nf-${esc(cost)} ${automatic ? "nf-auto" : "nf-native"}${avatar&&!blocked&&!editing?' nf-avatar-ready':''}" data-uuid="${esc(a.uuid)}" aria-label="${esc(title)}"
         ${editing ? `aria-pressed="${capture === key}" title="${esc(title)}"` : blocked ? 'aria-disabled="true"' : ""}>
         <img src="${esc(staff||talentKey(a)?a.img:a.item.img || a.img)}" draggable="false" alt="">${chord ? `<kbd>${esc(shortcutLabel(chord))}</kbd>` : ""}${mark ? `<span class="nf-slot-mark" aria-hidden="true">${esc(mark)}</span>` : ""}
       </button></div>`;

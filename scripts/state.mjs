@@ -7,6 +7,7 @@ import {managedSummonOwnerUuid,snapshotManagedSummons,syncManagedSummons} from '
 import {ID} from './rules.mjs';
 import {convertRange} from './opportunity.mjs';
 import {mechanicIdentifier} from './compatibility.mjs';
+import {martialArtsAttack} from './monk-2014.mjs';
 export const clone=value=>foundry.utils.deepClone(value);
 export const absent=(actor,scene=canvas.scene?.id)=>{const state=actor?.getFlag(ID,'banishment');return !!state&&state.scene===scene;};
 export const actors=()=>[...new Map([...game.actors,...(canvas.scene?.tokens??[]).map(t=>t.actor)].filter(Boolean).map(a=>[a.uuid,a])).values()];
@@ -346,7 +347,7 @@ export function carryTurnReset(snapshot,actor){
  return true;
 }
 export const allowMultipleSpells=()=>game.settings.get(ID,'allowMultipleSpells');
-export const emptyBudget=()=>({action:0,baseMagic:false,extraActions:[],bonus:0,reaction:0,attacks:0,usedAttackAction:false,attackAttempts:0,unarmed:0,haste:0,movement:0,dash:0});
+export const emptyBudget=()=>({action:0,baseMagic:false,extraActions:[],bonus:0,reaction:0,attacks:0,usedAttackAction:false,attackAttempts:0,unarmed:0,flurry:0,martialArts:false,haste:0,movement:0,dash:0});
 // A grant available before the ordinary action may cover that non-Magic action,
 // leaving the ordinary action for Magic. A later grant cannot rewrite history.
 const eligibleGrant=(grant,budget,magic)=>!magic||grant.magic!==false||grant.withBase&&!budget.baseMagic
@@ -367,6 +368,15 @@ export function tracksCost(actor,cost){
  return pref.all??['action','bonus','reaction'].some(k=>pref[k]!==false);
 }
 const attackLimit=(actor,weapon,budget)=>slowRule(actor)||actor.getFlag(ID,'form')?1:Math.max(extraAttacks(actor),pactAttackLimit(actor,weapon,budget));
+// A bonus strike is a use of the same attack, not a grant of Flurry attacks.
+// Keep ordinary attacks and any already-paid blows first in the queue.
+export function martialArtsBonus(a){
+ const actor=a.actor;
+ if(a.type!=='attack'||a.activation?.type!=='action'||mechanicIdentifier(a.item)!=='unarmed-strike'||!actor?.classes?.monk)return false;
+ const e=economy(actor);
+ return e.martialArts&&e.action&&!e.bonus&&!e.unarmed&&e.attacks>=attackLimit(actor,a.item,e)
+  &&onTurn(actor)&&tracksCost(actor,'bonus')&&martialArtsAttack(actor,a);
+}
 export function canSpend(actor,cost,{attack=false,unarmed=false,magic=false,haste=false,weapon=null,dodge=false,commonKind=null,activity=null}={}){
  if(absent(actor)||!steelActionAllowed(actor,cost,{dodge})||!animalActionAllowed(actor,cost,{attack,dodge,commonKind,activity})||!mountedActionAllowed(actor,cost,{common:commonKind}))return false;
  if(dazed(actor)&&['action','bonus'].includes(cost)){const e=economy(actor);if(movedThisTurn(actor)||cost==='bonus'&&(e.action||e.bonus)||cost==='action'&&(e.bonus||e.action&&!(attack&&e.attacks>0&&e.attacks<attackLimit(actor,weapon,e))))return false;}
@@ -400,7 +410,12 @@ export async function spend(actor,cost,opts={}){
   e.extraActions.splice(index,1);e.attacks=0;e.pactAttacks=0;
  }
  if(cost==='action'&&!e.action)e.baseMagic=!!opts.magic;
- if(['action','bonus','reaction'].includes(cost))e[cost]=1;if(opts.attack&&cost==='action'){e.attacks++;if(isPactWeapon(weapon,actor))e.pactAttacks=Number(e.pactAttacks??0)+1;}
+ if(['action','bonus','reaction'].includes(cost))e[cost]=1;
+ if(opts.attack&&cost==='action'){
+  e.attacks++;
+  if(martialArtsAttack(actor,opts.activity))e.martialArts=true;
+  if(isPactWeapon(weapon,actor))e.pactAttacks=Number(e.pactAttacks??0)+1;
+ }
  await actor.setFlag(ID,'budget',e);
 }
 export async function grantAction(actor,{source,magic=true,count=1}={}){

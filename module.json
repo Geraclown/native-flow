@@ -2,7 +2,7 @@
   "id": "native-flow",
   "title": "Native Flow — самостоятельное ядро",
   "description": "Собственный движок боя и панель на родных данных dnd5e. Без встроенных модулей автоматизации.",
-  "version": "0.8.0-alpha.38.dnd5e5.1",
+  "version": "0.8.0-alpha.39.dnd5e5.1",
   "packs": [
     {
       "name": "talents",
@@ -88,5 +88,5 @@
   },
   "url": "https://github.com/Geraclown/native-flow",
   "manifest": "https://raw.githubusercontent.com/Geraclown/native-flow/foundry-14.365/module.json",
-  "download": "https://raw.githubusercontent.com/Geraclown/native-flow/v0.8.0-alpha.38.dnd5e5.1/dist/native-flow.zip"
+  "download": "https://raw.githubusercontent.com/Geraclown/native-flow/v0.8.0-alpha.39.dnd5e5.1/dist/native-flow.zip"
 }

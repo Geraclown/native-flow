@@ -976,7 +976,9 @@ async function bonusDamage(tx,key,a,target,attack,baseType,baseProperties=new Se
  for(let index=0;index<40;index++){
   const choices=(await available(a.actor,'hit',a,target,attack,tx)).filter(i=>!usedItems.has(i.uuid));if(!choices.length)break;
   const legacy=choices.find(i=>tx.decisions?.[`hit:${key}:${i.id}`]===i.uuid||tx.choices?.[`hit:${key}:${i.id}`]===i.uuid);
-  const selected=legacy?.uuid??await chooseAbility(tx,`hit-choice:${key}:${index}`,a.actor,'После попадания',choices.map(i=>({id:i.uuid,name:i.name,img:i.img})));if(!selected)break;
+  const selected=legacy?.uuid??await chooseAbility(tx,`hit-choice:${key}:${index}`,a.actor,'После попадания',choices.map(i=>({
+   id:i.uuid,name:i.name,img:i.img,...(identifier(i)==='fangs-of-the-fire-snake'?{detail:'Дополнительный урон за 1 Ци. При пропуске удар сохраняется.'}:{})
+  })));if(!selected)break;
   const item=choices.find(i=>i.uuid===selected);if(!item)throw new Error('Способность больше недоступна.');usedItems.add(item.uuid);
   const choiceKey=`hit:${key}:${item.id}`;
   if(profile(item).steelJolt){extras.push(...await resolveArcaneJolt(tx,choiceKey,item,a,target,attack,{choose:chooseAbility,invoke,roll,applyDamage}));continue;}
